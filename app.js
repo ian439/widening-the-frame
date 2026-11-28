@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=10";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=11";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -53,20 +53,33 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
 const S = await fetch("data/scene.json", { cache: "no-cache" }).then((r) => r.json());
 const E = S.extent, SF = S.surface, C = S.context;
 setLoading("Reading the land");
-const [surfH, groundH, ctxH] = await Promise.all([
+const [surfH, groundH, ctxH, fineH] = await Promise.all([
   heightsFrom("data/" + SF.file, SF.cols, SF.rows),
   heightsFrom("data/" + SF.ground, SF.cols, SF.rows),
   heightsFrom("data/" + C.file, C.cols, C.rows),
+  // the city and the coast at 4 m (USGS 3DEP lidar), so bluffs, beaches and river banks keep their shape
+  C.fine ? heightsFrom("data/" + C.fine.file, C.fine.cols, C.fine.rows).catch(() => null) : Promise.resolve(null),
 ]);
 // vertical exaggeration of the land only: canopy and roofs keep their real height above the stretched ground
 const EXAG = (() => { const q = parseFloat(new URLSearchParams(location.search).get("ex")); return q > 0 ? Math.min(q, 4) : 1.5; })();
 if (EXAG !== 1) {
   for (let k = 0; k < groundH.length; k++) { const g = groundH[k]; surfH[k] = g * EXAG + (surfH[k] - g); groundH[k] = g * EXAG; }
   for (let k = 0; k < ctxH.length; k++) ctxH[k] *= EXAG;
+  if (fineH) for (let k = 0; k < fineH.length; k++) fineH[k] *= EXAG;
 }
 const surfAt = sampler(surfH, SF.cols, SF.rows, E.xmin, E.xmax, E.ymin, E.ymax);
 const groundAt = sampler(groundH, SF.cols, SF.rows, E.xmin, E.xmax, E.ymin, E.ymax);
-const ctxAt = sampler(ctxH, C.cols, C.rows, C.xmin, C.xmax, C.ymin, C.ymax);
+const ctx16At = sampler(ctxH, C.cols, C.rows, C.xmin, C.xmax, C.ymin, C.ymax);
+const FINE = C.fine, fineAt = fineH ? sampler(fineH, FINE.cols, FINE.rows, FINE.xmin, FINE.xmax, FINE.ymin, FINE.ymax) : null;
+// the ring's ground: the 4 m lidar model where it exists, blended into the 16 m model over its last 150 m
+const ctxAt = !fineAt ? ctx16At : (x, y) => {
+  const d = Math.min(x - FINE.xmin, FINE.xmax - x, y - FINE.ymin, FINE.ymax - y);
+  if (d <= 0) return ctx16At(x, y);
+  const f = fineAt(x, y);
+  if (d >= 150) return f;
+  const c = ctx16At(x, y);
+  return c + (f - c) * (d / 150);
+};
 const crownGrid = Float32Array.from(surfH.blue, (v) => v / 255);
 const crownAt = sampler(crownGrid, SF.cols, SF.rows, E.xmin, E.xmax, E.ymin, E.ymax);
 const inMain = (x, y) => x > E.xmin && x < E.xmax && y > E.ymin && y < E.ymax;
@@ -1363,7 +1376,7 @@ function qtCanSplit(n) {
   return false;
 }
 function qtGeometry(n) {
-  const s = QT.seg, N = s + 1, sp = n.size / s, skirt = Math.max(6, n.size * 0.012);
+  const s = n.L >= 6 && !PHONE ? 32 : QT.seg, N = s + 1, sp = n.size / s, skirt = Math.max(6, n.size * 0.012);
   const pos = [], nor = [], uv = [], idx = [];
   const inset = QT.inset;
   const hAt = (x, y) => {
@@ -3380,9 +3393,7 @@ $("#aboutBtn").addEventListener("click", () => {
     <h3>Map data</h3>
     <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 25 cm per pixel), streamed in as you fly closer. Every building's roof is its own photo from that flight. Whether a roof is flat, gabled or hipped is read from the light on it in the photo, an estimate, and wall colours on houses are illustrative.</li><li>The wharf, harbour jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors).</li></ul>
     <h3>References</h3>
-    <ul class="refs">${REFERENCES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
-    <h3>AI use</h3>
-    <p>I used Claude, an AI assistant made by Anthropic (2026), to help build this site's code and map data and to draft first versions of the stop text from my proposal and midterm. The photos and video are mine. I chose the places, the readings and the structure, and I'm reviewing and rewriting the text in my own words.</p>`;
+    <ul class="refs">${REFERENCES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   overlayOpener = $("#aboutBtn");
   $("#about").hidden = false;
   $("#aboutClose").focus();
