@@ -10,7 +10,7 @@ export const STOPS = [
   {
     id: "intro",
     mapNote: "Whole campus: the Farm sits at the bottom, the Pop-Up and Chadwick Garden up the hill",
-    eyebrow: "ENVS 143 · A record of transformation",
+    eyebrow: "A record of transformation",
     title: "Widening the Frame",
     body: [
       "I photograph the UCSC Farm for a living. My job is to make it look like a place you want to visit and support.",

@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=11";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=12";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -50,15 +50,17 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const S = await fetch("data/scene.json", { cache: "no-cache" }).then((r) => r.json());
+const BUILD = "20261128c"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
+const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const E = S.extent, SF = S.surface, C = S.context;
 setLoading("Reading the land");
 const [surfH, groundH, ctxH, fineH] = await Promise.all([
-  heightsFrom("data/" + SF.file, SF.cols, SF.rows),
-  heightsFrom("data/" + SF.ground, SF.cols, SF.rows),
-  heightsFrom("data/" + C.file, C.cols, C.rows),
+  heightsFrom(DV("data/" + SF.file), SF.cols, SF.rows),
+  heightsFrom(DV("data/" + SF.ground), SF.cols, SF.rows),
+  heightsFrom(DV("data/" + C.file), C.cols, C.rows),
   // the city and the coast at 4 m (USGS 3DEP lidar), so bluffs, beaches and river banks keep their shape
-  C.fine ? heightsFrom("data/" + C.fine.file, C.fine.cols, C.fine.rows).catch(() => null) : Promise.resolve(null),
+  C.fine ? heightsFrom(DV("data/" + C.fine.file), C.fine.cols, C.fine.rows).catch(() => null) : Promise.resolve(null),
 ]);
 // vertical exaggeration of the land only: canopy and roofs keep their real height above the stretched ground
 const EXAG = (() => { const q = parseFloat(new URLSearchParams(location.search).get("ex")); return q > 0 ? Math.min(q, 4) : 1.5; })();
@@ -174,7 +176,7 @@ const U = {
   U.uCropShow = { value: 0 };
   const ms = (S.crops && S.crops.masks) || [];
   ms.slice(0, 2).forEach((m, i) => {
-    new THREE.TextureLoader().load("data/" + m.file, (t) => {
+    new THREE.TextureLoader().load(DV("data/" + m.file), (t) => {
       t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4;
       U[i ? "uCropB" : "uCropA"].value = t;
       U[i ? "uCropBoxB" : "uCropBoxA"].value.set(...m.box);
@@ -306,7 +308,7 @@ function landShader(mat, key, isBuilding = 0, grade = isBuilding ? 0 : 1) {
 }
 
 U.uSunDir.value.copy(sunDir);
-U.uAO.value = await new THREE.TextureLoader().loadAsync("data/" + (S.ao || "ao.png")).catch(() => {
+U.uAO.value = await new THREE.TextureLoader().loadAsync(DV("data/" + (S.ao || "ao.png"))).catch(() => {
   const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); t.needsUpdate = true; return t;
 });
 
@@ -314,7 +316,7 @@ U.uAO.value = await new THREE.TextureLoader().loadAsync("data/" + (S.ao || "ao.p
 setLoading("Loading the aerial photos");
 const TL = S.tiles;
 const TW = (E.xmax - E.xmin) / TL.cols, TH = (E.ymax - E.ymin) / TL.rows;
-const baseTex = await new THREE.TextureLoader().loadAsync("data/" + TL.base);
+const baseTex = await new THREE.TextureLoader().loadAsync(DV("data/" + TL.base));
 baseTex.colorSpace = THREE.SRGBColorSpace;
 baseTex.anisotropy = MAX_ANISO;
 const bmLoader = new THREE.ImageBitmapLoader();
@@ -386,7 +388,7 @@ const inGarden = (x, y) => GARDENS.some((r) => inRing(x, y, r));
 setLoading("Growing the trees");
 const TR = S.trees;
 const treeBytes = await (async () => {
-  const blob = await fetch("data/" + TR.file).then((r) => r.blob());
+  const blob = await fetch(DV("data/" + TR.file)).then((r) => r.blob());
   const bmp = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const c = document.createElement("canvas");
   c.width = TR.width; c.height = TR.rows;
@@ -959,7 +961,7 @@ const TREES = { full: PHONE ? 4 : 9, simple: PHONE ? 14 : 46 };
 
 // sharper imagery streams in as the camera gets close; far tiles fall back to lighter versions
 const LOD = { hi: PHONE ? 5 : 18, md: PHONE ? 22 : 56, busy: 0, max: 4, queue: [] };
-function tileURL(t, lvl) { return "data/" + (lvl === 2 ? TL.hi : TL.md).replace("{r}", t.r).replace("{c}", t.c); }
+function tileURL(t, lvl) { return DV("data/" + (lvl === 2 ? TL.hi : TL.md).replace("{r}", t.r).replace("{c}", t.c)); }
 function requestTile(t, lvl) {
   if (t.tex[lvl] || t.loading[lvl]) return;
   t.loading[lvl] = true;
@@ -1069,7 +1071,7 @@ setLoading("Planting the beds");
 const CROP = { ready: false, group: null, fade: { value: new THREE.Vector2(0, 0) }, p: 0, spot: null };
 const cropBytes = S.crops ? await (async () => {
   const CR = S.crops;
-  const blob = await fetch("data/" + CR.file, { cache: "no-cache" }).then((r) => r.blob());
+  const blob = await fetch(DV("data/" + CR.file), { cache: "no-cache" }).then((r) => r.blob());
   const bmp = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const [c, g] = makeCanvas(CR.width, CR.rows);
   g.drawImage(bmp, 0, 0);
@@ -1453,7 +1455,7 @@ function qtPump() {
     if (n.state !== 1) continue;
     if (n.used < QT.stamp - 2) { n.state = 0; continue; } // no longer wanted
     QT.busy++;
-    bmLoader.load(`data/city/${n.L}/${n.c}_${n.r}.webp`, (bmp) => {
+    bmLoader.load(DV(`data/city/${n.L}/${n.c}_${n.r}.webp`), (bmp) => {
       QT.busy--;
       const tx = new THREE.Texture(bmp);
       tx.flipY = false; tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = MAX_ANISO; tx.needsUpdate = true;
@@ -1546,10 +1548,10 @@ setLoading("Adding the coast");
   const n = C.tgrid || 1, cw = (C.xmax - C.xmin) / n, chh = (C.ymax - C.ymin) / n, seg = PHONE ? 110 : 220;
   const inset = 60;
   const ctxMaps = await Promise.all([...Array(n * n)].map((_, k) => C.tiles
-    ? loadBitmapTex("data/" + C.tiles.replace("{r}", Math.floor(k / n)).replace("{c}", k % n)).catch(() => null)
+    ? loadBitmapTex(DV("data/" + C.tiles.replace("{r}", Math.floor(k / n)).replace("{c}", k % n))).catch(() => null)
     : Promise.resolve(null)));
   if (ctxMaps.some((m) => !m)) {
-    ctxTex = await new THREE.TextureLoader().loadAsync("data/" + C.image);
+    ctxTex = await new THREE.TextureLoader().loadAsync(DV("data/" + C.image));
     ctxTex.colorSpace = THREE.SRGBColorSpace;
     ctxTex.anisotropy = MAX_ANISO;
   }
@@ -1563,7 +1565,7 @@ setLoading("Adding the coast");
     ctxMaps[j * n + i] = map;
   }
   QT.l1 = ctxMaps; QT.n1 = n; QT.inset = inset;
-  QT.idx = await fetch("data/city/index.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  QT.idx = await fetch("data/city/index.json?v=" + BUILD).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (QT.idx) for (const [L, list] of Object.entries(QT.idx.levels)) QT.has[L] = new Set(list);
   for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) QT.roots.push(qtNode(1, c, r));
   scene.add(QT.group);
@@ -1589,8 +1591,8 @@ setLoading("Adding the coast");
   // outer ring: the Santa Cruz Mountains and Monterey Bay out to the horizon
   const O = S.outer;
   const [outerH, outerTex] = await Promise.all([
-    heightsFrom("data/" + O.file, O.cols, O.rows),
-    loadBitmapTex("data/" + O.image),
+    heightsFrom(DV("data/" + O.file), O.cols, O.rows),
+    loadBitmapTex(DV("data/" + O.image)),
   ]);
   outerTex.colorSpace = THREE.SRGBColorSpace;
   outerTex.anisotropy = MAX_ANISO;
@@ -1609,7 +1611,7 @@ setLoading("Adding the coast");
   scene.add(new THREE.Mesh(og, landShader(lam({ map: outerTex }), "land")));
 
   // the ocean: one surface at sea level everywhere; the land covers it
-  const shoreTex = await new THREE.TextureLoader().loadAsync("data/" + C.shore).catch(() => null);
+  const shoreTex = await new THREE.TextureLoader().loadAsync(DV("data/" + C.shore)).catch(() => null);
   const seaMat = landShader(new THREE.MeshStandardMaterial({ color: 0x143c4a, roughness: 0.09, metalness: 0, envMapIntensity: 0.6 }), "sea", 1);
   {
     const base = seaMat.onBeforeCompile;
@@ -1685,7 +1687,7 @@ setLoading("Adding the coast");
 
 // ---------------------------------------------------------------- buildings: photo roofs, shaded walls
 setLoading("Placing buildings");
-const roofPages = await Promise.all((S.roofAtlas || []).map((f) => new THREE.TextureLoader().loadAsync("data/" + f).then((t) => {
+const roofPages = await Promise.all((S.roofAtlas || []).map((f) => new THREE.TextureLoader().loadAsync(DV("data/" + f)).then((t) => {
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return t;
 })));
 function sliceGroup(geo, gi) {
@@ -2027,7 +2029,7 @@ scene.add(buildingGroup);
 const GRASS = { cells: new Map(), size: 40, pix: null, pw: 0, ph: 0, road: null, mat: null, geo: null, building: false };
 (async () => {
   try {
-    const bmp = await createImageBitmap(await (await fetch("data/" + S.tiles.base)).blob(), { resizeWidth: 1050, resizeHeight: 1300 });
+    const bmp = await createImageBitmap(await (await fetch(DV("data/" + S.tiles.base))).blob(), { resizeWidth: 1050, resizeHeight: 1300 });
     const [c, g] = makeCanvas(1050, 1300); g.drawImage(bmp, 0, 0); bmp.close?.();
     GRASS.pix = g.getImageData(0, 0, 1050, 1300).data; GRASS.pw = 1050; GRASS.ph = 1300;
   } catch { GRASS.pix = null; } // grass is a close-up extra; without the photo sample it simply doesn't grow
@@ -2186,7 +2188,7 @@ const POPUP = (() => {
 // parapet and columns down to the ground. The Farm's deer fence and the campus walls stand along their lines.
 const STRUCT = { piers: [] };
 async function buildStructures() {
-  const SJ = await fetch("data/structures.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const SJ = await fetch("data/structures.json?v=" + BUILD).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!SJ) return;
   const gAt = (x, y) => groundY(x, y);
   const wood = landShader(lam({ color: 0x7d7266 }), "pierDeck", 1);
@@ -2379,10 +2381,10 @@ const CITY = { hi: [], loaded: 0, budget: 8, busy: 0 };
 const HOUSE_TONES = [0xe9e4d8, 0xd9cdb6, 0xc8b89a, 0xe6dcc2, 0xb9b3a6, 0xcfd3cc, 0xa9b0a3, 0xd8c7a8, 0xbfc4c8, 0xeae6df];
 async function loadCity() {
   if (PHONE) return;
-  const CJ = await fetch("data/city.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const CJ = await fetch("data/city.json?v=" + BUILD).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!CJ || !CJ.b || !CJ.b.length) return;
   const X = CJ.x || [];
-  const loTex = await Promise.all((CJ.lo || []).map((f) => loadBitmapTex("data/" + f).catch(() => null)));
+  const loTex = await Promise.all((CJ.lo || []).map((f) => loadBitmapTex(DV("data/" + f)).catch(() => null)));
   const wp = [], wc = [], ws = [];                       // walls
   const plain = { p: [], c: [] };                        // roofs with no photo: their mean colour
   const lo = (CJ.lo || []).map(() => ({ p: [], uv: [] })); // roofs on the 1 m pages
@@ -2499,7 +2501,7 @@ function updateCityRoofs() {
   for (const [, p] of want.slice(0, CITY.budget)) {
     if (p.state !== 0 || CITY.busy >= 3) continue;
     p.state = 1; CITY.busy++;
-    loadBitmapTex("data/" + p.file).then((t) => {
+    loadBitmapTex(DV("data/" + p.file)).then((t) => {
       CITY.busy--;
       renderer.initTexture(t);
       p.tex = t; p.mat.map = t; p.state = 2; CITY.loaded++;
@@ -3380,16 +3382,13 @@ function go(k) {
 // ---------------------------------------------------------------- about
 $("#aboutBtn").addEventListener("click", () => {
   $("#aboutBody").innerHTML = `
-    <p>A 3D walk through three places at UC Santa Cruz: the UCSC Farm, the Alan Chadwick Garden and the Produce Pop-Up. It's my final project for ENVS 143, Futures of Sustainable Development, with Juli Hazlewood, Fall 2026: a record of how my readings changed the way I frame the Farm in my own photos and video.</p>
+    <p>A 3D walk through three places at UC Santa Cruz, the UCSC Farm, the Alan Chadwick Garden and the Produce Pop-Up, and the city around them: a record of how my readings changed the way I frame the Farm in my own photos and video.</p>
     <h3>How to use it</h3>
     <ul><li>Scroll the story, or press Play the walk, and the map flies from place to place. Next and the dots work too.</li>
     <li>Glass panels in the map are my photos and video, floating over where I took them. Click one to open it.</li>
     <li>On the Farm stops, Into the rows flies down to the beds. Each plant stands where its green shows in the 2025 aerial photo. Which crop grows in which row is my assumption, read from colour and form and from what the Farm is known to grow (kale, carrots, dry-farmed tomatoes, lettuce, squash, strawberries, cut flowers, cabbage, cover crop), not the Farm's planting plan.</li>
     <li>Drag to look around, scroll or pinch to zoom, right-drag or two-finger drag to move.</li>
     <li>Turn layers on and off at the top right of the map. The Return button brings back the stop's view.</li></ul>
-    <h3>Draft 1 · November 24, 2026 · EcoGroup 6, Santa Cruz as Living Classroom</h3>
-    <p>Done: the 3D site with real terrain, tree heights and 2025 aerial imagery, the Farm’s crops and buildings, seven stops, the food route, and my photos and video for the Farm, the dry farm, the Chadwick Garden and the Pop-Up.</p>
-    <p>Still to come: my two interviews (one on the topic, one on the medium) with my questions, results and analysis in the written companion, and a final pass on every word in my own voice.</p>
     <h3>Map data</h3>
     <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 25 cm per pixel), streamed in as you fly closer. Every building's roof is its own photo from that flight. Whether a roof is flat, gabled or hipped is read from the light on it in the photo, an estimate, and wall colours on houses are illustrative.</li><li>The wharf, harbour jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors).</li></ul>
     <h3>References</h3>
