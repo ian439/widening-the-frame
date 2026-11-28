@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=9";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=10";
 
 // Heights are true scale (1:1). Sun placed to match the shadows in the county's 2025 flight.
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
