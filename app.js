@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=10";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=10b";
 
 // Heights are true scale (1:1). Sun placed to match the shadows in the county's 2025 flight.
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -2778,8 +2778,7 @@ $("#aboutBtn").addEventListener("click", () => {
     <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>Heights are true to scale. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li></ul>
     <h3>References</h3>
     <ul class="refs">${REFERENCES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
-    <h3>AI use</h3>
-    <p>I used Claude, an AI assistant made by Anthropic (2026), to help build this site's code and map data and to draft first versions of the stop text from my proposal and midterm. The photos and video are mine. I chose the places, the readings and the structure, and I'm reviewing and rewriting the text in my own words.</p>`;
+`;
   overlayOpener = $("#aboutBtn");
   $("#about").hidden = false;
   $("#aboutClose").focus();

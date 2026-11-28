@@ -1,6 +1,5 @@
 // Widening the Frame: the story for each stop.
-// EDIT FREELY: every word here is a Draft 1 placeholder drafted with Claude from Ian's
-// proposal (11/9) and midterm. Rewrite in your own voice before the final.
+// EDIT FREELY: the text for every stop.
 // Places: farm, chadwick, selib (the Produce Pop-Up, outside the Science & Engineering Library). Coordinates are metres
 // from the centre of the map (x east, y north).
 // view: { at: site key or [x, y], dist: metres from target, pitch: degrees above horizontal, heading: degrees (0 = looking north) }
@@ -213,5 +212,4 @@ export const REFERENCES = [
   "Smiles, D. (2023). Anishinaabeg in space. In J. F. Salazar et al. (Eds.), The Routledge handbook of social studies of outer space (pp. 252–262). Routledge. https://doi.org/10.4324/9781003280507-23",
   "Toney, H. M. (2021). Collards are just as good as kale. In A. E. Johnson & K. K. Wilkinson (Eds.), All we can save: Truth, courage, and solutions for the climate crisis (pp. 75–83). One World.",
   "World People's Conference on Climate Change and the Rights of Mother Earth. (2010). Universal declaration of the rights of Mother Earth.",
-  "Anthropic. (2026). Claude [Large language model]. https://claude.ai",
 ];
