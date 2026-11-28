@@ -50,7 +50,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261128c"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261128d"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const E = S.extent, SF = S.surface, C = S.context;
@@ -85,8 +85,11 @@ const ctxAt = !fineAt ? ctx16At : (x, y) => {
 const crownGrid = Float32Array.from(surfH.blue, (v) => v / 255);
 const crownAt = sampler(crownGrid, SF.cols, SF.rows, E.xmin, E.xmax, E.ymin, E.ymax);
 const inMain = (x, y) => x > E.xmin && x < E.xmax && y > E.ymin && y < E.ymax;
-const topAt = (x, y) => (inMain(x, y) ? Math.max(surfAt(x, y), groundAt(x, y)) : ctxAt(x, y));
-const groundY = (x, y) => (inMain(x, y) ? groundAt(x, y) : ctxAt(x, y));
+// the ring is drawn 1.2 m under its model height (so the sea plane and the campus edge never fight it), so anything
+// standing on the ring stands on that drawn ground
+const RING_DROP = 1.2;
+const topAt = (x, y) => (inMain(x, y) ? Math.max(surfAt(x, y), groundAt(x, y)) : ctxAt(x, y) - RING_DROP);
+const groundY = (x, y) => (inMain(x, y) ? groundAt(x, y) : ctxAt(x, y) - RING_DROP);
 const toWorld = (x, y, lift = 0) => new THREE.Vector3(x, groundY(x, y) + lift, -y);
 const siteXY = (key) => (Array.isArray(key) ? key : S.sites[key]);
 
@@ -253,7 +256,13 @@ const FRAME_GLSL = `
         float gaps = mix(0.62, 1.0, smoothstep(0.3, 0.7, vnoise(vWPos * 0.22) * 0.65 + vnoise(vWPos * 0.6) * 0.35));
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.6, 0.66, 0.6) * gaps, flatCan);
       }
-      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.58, 0.48), steep * 0.6);
+      // low, steep faces by the sea are the sandstone and mudstone bluffs (West Cliff, Natural Bridges): layered rock in
+      // tan and grey, darker at the wet foot; steep faces inland are wooded ravines, so they keep a foliage-in-shade tone
+      float bluff = steep * (1.0 - smoothstep(28.0, 75.0, vWPos.y));
+      vec3 strata = vec3(0.58, 0.52, 0.43) * mix(0.72, 1.12, vnoise(vec3(vWPos.x * 0.25, vWPos.y * 1.7, vWPos.z * 0.25)) * 0.7 + vnoise(vWPos * 1.9) * 0.3);
+      strata *= mix(0.55, 1.0, smoothstep(0.8, 5.0, vWPos.y));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.58, 0.48), steep * 0.6 * (1.0 - bluff));
+      diffuseColor.rgb = mix(diffuseColor.rgb, strata, bluff * 0.85);
       float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
       vec2 rel = vWPos.xz - uFocus.xy;
       float cr = cos(uFrameRot), sr = sin(uFrameRot);
@@ -833,6 +842,17 @@ const FAR = {
   chunks: [], size: 1000, radius: PHONE ? 2600 : 5200, perUpdate: 2,
 };
 const ctxCanopyAt = sampler(Float32Array.from(ctxH.blue, (v) => v / 4), C.cols, C.rows, C.xmin, C.xmax, C.ymin, C.ymax);
+// urban Santa Cruz: every tree crown found in the 1 m canopy height model, with its height, crown and photo colour
+// (tools/city_trees.py). Inside that area these replace the 16 m canopy guesses.
+const CT = { idx: null, buf: null };
+try {
+  const [j, b] = await Promise.all([
+    fetch(DV("data/city_trees.json")).then((r) => (r.ok ? r.json() : null)),
+    fetch(DV("data/city_trees.bin")).then((r) => (r.ok ? r.arrayBuffer() : null)),
+  ]);
+  if (j && b) { CT.idx = j; CT.buf = new Uint8Array(b); }
+} catch { /* no city trees: the canopy guesses stay */ }
+const inFine = (x, y) => !!(CT.buf && FINE && x > FINE.xmin && x < FINE.xmax && y > FINE.ymin && y < FINE.ymax);
 for (let y0 = C.ymin; y0 < C.ymax; y0 += FAR.size) {
   for (let x0 = C.xmin; x0 < C.xmax; x0 += FAR.size) {
     const inside = x0 >= E.xmin && x0 + FAR.size <= E.xmax && y0 >= E.ymin && y0 + FAR.size <= E.ymax;
@@ -871,25 +891,41 @@ function buildFarChunk(ch) {
       for (let k = 0; k < n; k++) {
         const jx = x + (hash01(x + k, y) - 0.5) * step, jy = y + (hash01(y, x + k * 3) - 0.5) * step;
         if (jx > E.xmin && jx < E.xmax && jy > E.ymin && jy < E.ymax) continue;
-        const g0 = ctxAt(jx, jy);
-        if (g0 < 1.2) continue;
+        if (inFine(jx, jy)) continue; // the real trees are placed below
+        const raw = ctxAt(jx, jy);
+        if (raw < 1.2) continue;
+        const g0 = raw - RING_DROP; // stand on the ring's drawn ground
         const r0 = hash01(jx * 0.7, jy * 1.3), h = c * (1.15 + 0.3 * r0);
         const con = h > 22 ? r0 < 0.85 : r0 < 0.35;
         (con ? lists.con : lists.brd).push([jx, jy, g0, h, r0]);
       }
     }
   }
+  // the real trees of this kilometre, if it is in town
+  const key = (ch.x0 - C.xmin) / FAR.size + "_" + (C.ymax - ch.y0 - FAR.size) / FAR.size;
+  const rg = CT.idx && CT.idx.blocks[key];
+  if (rg) for (let i = rg[0]; i < rg[1]; i++) {
+    const o = i * 12, B = CT.buf;
+    const x = CT.idx.x0 + (B[o] | (B[o + 1] << 8)) / 4, y = CT.idx.y0 + (B[o + 2] | (B[o + 3] << 8)) / 4;
+    const h = (B[o + 4] | (B[o + 5] << 8)) / 100, r = B[o + 6] / 10;
+    (B[o + 7] === 0 ? lists.con : lists.brd).push([x, y, groundY(x, y) + 0.5, h, hash01(x * 0.37, y * 0.71), r, B[o + 8], B[o + 9], B[o + 10]]);
+  }
   const group = new THREE.Group();
   for (const kind of ["con", "brd"]) {
     const L = lists[kind];
     if (!L.length) continue;
     const im = new THREE.InstancedMesh(FAR.geo[kind], FAR.mat[kind], L.length);
-    L.forEach(([x, y, g0, h, r0], k) => {
+    L.forEach(([x, y, g0, h, r0, cr, pr, pg, pb], k) => {
       TQ.setFromAxisAngle(UPY, r0 * Math.PI * 2);
-      const w = kind === "con" ? h * 0.2 : h * 0.42;
+      // a real crown keeps its measured width; a guessed one takes a typical shape for its height
+      const w = cr ? cr * 1.05 : kind === "con" ? h * 0.2 : h * 0.42;
       TM.compose(TP.set(x, g0 - 0.5, -y), TQ, TS.set(w, h, w));
       im.setMatrixAt(k, TM);
-      TCOLOR.copy(nearTone()[kind]).multiplyScalar(FAR_DIM * (0.82 + 0.36 * r0));
+      if (cr) {
+        TCOLOR.setRGB(pr / 255, pg / 255, pb / 255, THREE.SRGBColorSpace);
+        liftCrown(kind);
+        TCOLOR.multiplyScalar(FAR_DIM * (0.9 + 0.2 * r0));
+      } else TCOLOR.copy(nearTone()[kind]).multiplyScalar(FAR_DIM * (0.82 + 0.36 * r0));
       im.setColorAt(k, TCOLOR);
     });
     im.instanceMatrix.needsUpdate = true;
@@ -1384,7 +1420,7 @@ function qtGeometry(n) {
   const hAt = (x, y) => {
     const deep = x > E.xmin + inset && x < E.xmax - inset && y > E.ymin + inset && y < E.ymax - inset;
     // under the campus model the ring sinks well below it, so the two never fight; outside it sits just under its own ground
-    return deep ? Math.min(ctxAt(x, y), groundAt(x, y)) - 40 : ctxAt(x, y) - 1.2;
+    return deep ? Math.min(ctxAt(x, y), groundAt(x, y)) - 40 : ctxAt(x, y) - RING_DROP;
   };
   const e = Math.max(6, sp);
   const push = (x, y, h, u, v) => {
@@ -1789,7 +1825,8 @@ for (const b of S.buildings) {
   for (const [x, y] of b.r) { const g0 = groundAt(x, y); minG = Math.min(minG, g0); sumG += g0; }
   if (b.k === "gh") { hoopHouse(b, minG); continue; }
   // the roof stands its real height above the footprint's mean ground, so on a slope the uphill wall isn't buried
-  const h = b.h + 1.5 + (sumG / b.r.length - minG);
+  // an open shade roof is a canopy on posts, a few metres up, whatever height the footprint data gave it
+  const h = b.k === "roof" ? Math.min(b.h + 1.5, 6.5) + (sumG / b.r.length - minG) : b.h + 1.5 + (sumG / b.r.length - minG);
   const bb = b.bb, a = b.a;
   const uvGen = {
     generateTopUV(geometry, verts, iA, iB, iC) {
@@ -1838,6 +1875,7 @@ for (const b of S.buildings) {
   }
   wall.setAttribute("color", new THREE.BufferAttribute(col, 3));
   wall.setAttribute("aSeed", new THREE.BufferAttribute(new Float32Array(wp.count).fill(0.05 + 0.95 * hash01(b.r[0][0] * 0.37, b.r[0][1] * 0.53)), 1));
+  wall.setAttribute("aBase", new THREE.BufferAttribute(new Float32Array(wp.count).fill(sumG / b.r.length), 1));
   if (b.k === "farm") farmWalls.push(wall); else wallGeos.push(wall);
   if (a && roofGeos[a[0]]) roofGeos[a[0]].push(roof); else plainRoofs.push(roof);
   g.dispose();
@@ -1849,13 +1887,14 @@ function addWindows(mat, key) {
   mat.onBeforeCompile = (sh) => {
     base(sh);
     sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float aSeed;\nvarying float vSeed;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSeed = aSeed;");
+      .replace("#include <common>", "#include <common>\nattribute float aSeed;\nvarying float vSeed;\nattribute float aBase;\nvarying float vBase;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSeed = aSeed;\nvBase = aBase;");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying float vSeed;")
+      .replace("#include <common>", "#include <common>\nvarying float vSeed;\nvarying float vBase;")
       .replace("#include <color_fragment>", `#include <color_fragment>
       {
         vec3 wn = normalize(vWNrm);
+        float yb = vWPos.y - vBase; // height above this building's own ground
         // a negative seed marks a house: lap siding, a few separate windows, one or two storeys
         float house = step(vSeed, -0.001);
         float sd = house > 0.5 ? -vSeed : vSeed > 0.0 ? vSeed : hash3(floor(vec3(vWPos.x, 0.0, vWPos.z) / 30.0));
@@ -1867,12 +1906,13 @@ function addWindows(mat, key) {
         float wy0 = house > 0.5 ? 0.3 : kind < 0.75 ? 0.32 : 0.16, wy1 = house > 0.5 ? 0.74 : kind < 0.75 ? 0.8 : 0.88;
         // lap siding or stucco texture on houses
         diffuseColor.rgb *= mix(1.0, 1.0 - 0.07 * smoothstep(0.78, 1.0, fract(vWPos.y / 0.21)) * step(0.5, fract(sd * 17.0)), house);
-        float fy = fract(vWPos.y / floorH), fx = fract(along / bay);
-        vec2 cell = vec2(floor(along / bay), floor(vWPos.y / floorH));
+        float fy = fract(yb / floorH), fx = fract(along / bay);
+        vec2 cell = vec2(floor(along / bay), floor(yb / floorH));
+        float below = step(yb, 0.05); // no windows below the ground line
         float hx = abs(fx - 0.5) * 2.0, inX = 1.0 - step(wx, hx);
         float inY = step(wy0, fy) * step(fy, wy1);
         float aboveGround = smoothstep(0.0, 1.0, vColor.r * 3.0 - 0.6);
-        float win = inX * inY;
+        float win = inX * inY * (1.0 - below);
         // houses: not every bay has a window
         float skipW = mix(1.0, step(0.3, hash3(vec3(cell, sd * 31.0))), house);
         win *= skipW; inX *= skipW;
@@ -1951,7 +1991,7 @@ scene.add(buildingGroup);
   const KINDS = {
     road: { w: 6.4, step: 3, lift: 0.18, col: 0x5b5a57 },
     foot: { w: 1.9, step: 2, lift: 0.14, col: 0xb3aa9a },
-    track: { w: 3.2, step: 3, lift: 0.14, col: 0x8f7a5f },
+    track: { w: 3.2, step: 3, lift: 0.14, col: 0xb09a7b }, // pale, dry, packed farm dirt
   };
   for (const [kind, K] of Object.entries(KINDS)) {
     const pos = [], rib = [], idx = [];
@@ -2007,9 +2047,9 @@ scene.add(buildingGroup);
           diffuseColor.rgb *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.03, abs(fract(d / 1.6) - 0.5) - 0.47));` : `
           // two wheel ruts with grass between
           float rut = 1.0 - smoothstep(0.06, 0.16, abs(abs(a - 0.5) - 0.24));
-          diffuseColor.rgb = mix(diffuseColor.rgb * 0.88, vec3(0.32, 0.38, 0.2), (1.0 - rut) * smoothstep(0.08, 0.0, abs(a - 0.5)) * 0.6);`}
+          diffuseColor.rgb = mix(diffuseColor.rgb * 0.92, vec3(0.42, 0.46, 0.28), (1.0 - rut) * smoothstep(0.08, 0.0, abs(a - 0.5)) * 0.25);`}
           float edge = smoothstep(0.0, 0.07, a) * smoothstep(1.0, 0.93, a);
-          float near = 1.0 - smoothstep(220.0, 520.0, distance(cameraPosition, vWPos));
+          float near = 1.0 - smoothstep(140.0, 360.0, distance(cameraPosition, vWPos)); // farther out, the photo's own roads
           diffuseColor.a = edge * near;
         }
 `);
@@ -2308,7 +2348,10 @@ async function buildStructures() {
       let i = 0; while (i < l.length - 2 && cum[i + 1] < t) i++;
       const f = (t - cum[i]) / Math.max(1e-6, cum[i + 1] - cum[i]), x = l[i][0] + (l[i + 1][0] - l[i][0]) * f, y = l[i][1] + (l[i + 1][1] - l[i][1]) * f;
       const top = yAt(t) - th, gy = gAt(x, y);
-      if (top - gy > 2.5) colM.push([x, y, Math.min(gy, 0.6) - 1.5, top, b.k === "rail" ? 0.5 : Math.min(1.4, w * 0.12), b.k === "rail" ? 1 : 0]);
+      // a column stands on the ground under the deck (or on the river bed, a little below the water)
+      // footbridges stand on slim dark steel legs; road bridges on concrete piers; the rail trestle on close-set steel bents
+      const steelLeg = b.k !== "road";
+      if (top - gy > 2.5) colM.push([x, y, (gy > 0.6 ? gy : -0.5) - 1.5, top, b.k === "rail" ? 0.5 : steelLeg ? 0.45 : Math.min(1.4, w * 0.12), steelLeg ? 1 : 0]);
     }
   }
   const add = (arr, mat, cast = true) => {
@@ -2390,8 +2433,10 @@ async function loadCity() {
   const lo = (CJ.lo || []).map(() => ({ p: [], uv: [] })); // roofs on the 1 m pages
   const hi = (CJ.hi || []).map(() => ({ p: [], uv: [] })); // the same roofs again on the 0.24 m pages, a hair higher
   const col = new THREE.Color(), wallTone = new THREE.Color(0xd9d1c4), wcol = new THREE.Color();
-  const wallQuad = (a, c, lo_, hi_, tone, seed) => {
+  const wb = [];
+  const wallQuad = (a, c, lo_, hi_, tone, seed, base) => {
     wp.push(a.x, lo_, -a.y, c.x, lo_, -c.y, c.x, hi_, -c.y, a.x, lo_, -a.y, c.x, hi_, -c.y, a.x, hi_, -a.y);
+    for (let k = 0; k < 6; k++) wb.push(base);
     const d = 0.55;
     wc.push(tone.r * d, tone.g * d, tone.b * d, tone.r * d, tone.g * d, tone.b * d, tone.r, tone.g, tone.b,
             tone.r * d, tone.g * d, tone.b * d, tone.r, tone.g, tone.b, tone.r, tone.g, tone.b);
@@ -2405,7 +2450,7 @@ async function loadCity() {
     for (let k = 0; k < n; k++) pts.push(new THREE.Vector2(b[2 + 2 * k] / 2, b[3 + 2 * k] / 2));
     if (THREE.ShapeUtils.isClockWise(pts)) pts = pts.reverse();
     let minG = Infinity, sumG = 0;
-    for (const q of pts) { const g0 = ctxAt(q.x, q.y); minG = Math.min(minG, g0); sumG += g0; }
+    for (const q of pts) { const g0 = ctxAt(q.x, q.y) - RING_DROP; minG = Math.min(minG, g0); sumG += g0; }
     let meanG = sumG / pts.length, lo_ = minG - 2;
     {
       let cx = 0, cy = 0; for (const q of pts) { cx += q.x; cy += q.y; } cx /= pts.length; cy /= pts.length;
@@ -2427,7 +2472,7 @@ async function loadCity() {
     if (house) wcol.setHex(HOUSE_TONES[Math.floor(hs * HOUSE_TONES.length)], THREE.SRGBColorSpace);
     else wcol.copy(col).lerp(wallTone, 0.6);
     const seed = house ? -(0.05 + 0.95 * hs) : 0.05 + 0.95 * hs; // negative = house walls (see addWindows)
-    for (let k = 0; k < n; k++) wallQuad(pts[k], pts[(k + 1) % n], lo_, eave, wcol, seed);
+    for (let k = 0; k < n; k++) wallQuad(pts[k], pts[(k + 1) % n], lo_, eave, wcol, seed, meanG);
     // the roof surface, as triangles in map coordinates
     let tris; // flat list of [x, y(height), z, mapX, mapY]
     if (rk) {
@@ -2438,7 +2483,7 @@ async function loadCity() {
       if (pr.gable) {
         const G = pr.gable.attributes.position.array;
         for (let k = 0; k < G.length; k += 3) {
-          wp.push(G[k], G[k + 1], G[k + 2]); wc.push(wcol.r, wcol.g, wcol.b); ws.push(seed);
+          wp.push(G[k], G[k + 1], G[k + 2]); wc.push(wcol.r, wcol.g, wcol.b); ws.push(seed); wb.push(meanG);
         }
         pr.gable.dispose();
       }
@@ -2468,7 +2513,7 @@ async function loadCity() {
     cityMats.push(mat);
     return m;
   };
-  mk([["position", wp, 3], ["color", wc, 3], ["aSeed", ws, 1]], addWindows(landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityWalls", 1), "cityWalls-windows"));
+  mk([["position", wp, 3], ["color", wc, 3], ["aSeed", ws, 1], ["aBase", wb, 1]], addWindows(landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityWalls", 1), "cityWalls-windows"));
   if (plain.p.length) mk([["position", plain.p, 3], ["color", plain.c, 3]], landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityRoofs", 1));
   lo.forEach((L, k) => { if (L.p.length) mk([["position", L.p, 3], ["uv", L.uv, 2]], landShader(lam({ map: loTex[k], side: THREE.DoubleSide }), "cityRoofsPhoto", 1)); });
   // the 0.24 m pages: built now, shown once their page has loaded and the camera is near that block
