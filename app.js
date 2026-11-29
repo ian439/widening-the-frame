@@ -55,7 +55,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261128f"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261128g"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const E = S.extent, SF = S.surface, C = S.context;
@@ -1830,7 +1830,7 @@ function sliceGroup(geo, gi) {
 }
 const roofGeos = (S.roofAtlas || []).map(() => []), wallGeos = [], plainRoofs = [], farmWalls = [];
 // the Farm's own structures, drawn as what they are (OpenStreetMap types, see tools/building_kinds.py)
-const hoopSkins = [], hoopRibs = [], posts = [];
+const hoopSkins = [], hoopRibs = [], posts = [], ghs = [], glassGeos = [];
 function axisOf(r) {
   let cx = 0, cy = 0; for (const [x, y] of r) { cx += x; cy += y; } cx /= r.length; cy /= r.length;
   let sxx = 0, syy = 0, sxy = 0; for (const [x, y] of r) { sxx += (x - cx) ** 2; syy += (y - cy) ** 2; sxy += (x - cx) * (y - cy); }
@@ -1918,7 +1918,7 @@ for (const b of S.buildings) {
   if (b.r.length < 3) continue;
   let minG = Infinity, sumG = 0;
   for (const [x, y] of b.r) { const g0 = groundAt(x, y); minG = Math.min(minG, g0); sumG += g0; }
-  if (b.k === "gh") { hoopHouse(b, minG); continue; }
+  if (b.k === "gh") { b._minG = minG; ghs.push(b); continue; }
   // the roof stands its real height above the footprint's mean ground, so on a slope the uphill wall isn't buried
   // an open shade roof is a canopy on posts, a few metres up, whatever height the footprint data gave it
   const h = b.k === "roof" ? Math.min(b.h + 1.5, 6.5) + (sumG / b.r.length - minG) : b.h + 1.5 + (sumG / b.r.length - minG);
@@ -1939,6 +1939,7 @@ for (const b of S.buildings) {
   const open = b.k === "roof";
   const pitched = !open && b.rk && a && bb && roofGeos[a[0]];
   const rr = pitched ? Math.min(b.rr, Math.max(0.8, h - 3.4)) : 0;
+  b._top = open || pitched ? null : minG - 1 + h; // the drawn flat roof, for rooftop greenhouses
   let g = new THREE.ExtrudeGeometry(shape, { depth: open ? 0.3 : h - rr, bevelEnabled: false, UVGenerator: uvGen });
   g.rotateX(-Math.PI / 2);
   g.translate(0, open ? minG - 1 + h - 0.3 : minG - 1, 0);
@@ -1974,6 +1975,27 @@ for (const b of S.buildings) {
   if (b.k === "farm") farmWalls.push(wall); else wallGeos.push(wall);
   if (a && roofGeos[a[0]]) roofGeos[a[0]].push(roof); else plainRoofs.push(roof);
   g.dispose();
+}
+// OSM puts glasshouses on the roofs of Thimann, Sinsheimer and ISB. One that stands inside a flat-roofed building sits on
+// that roof as drawn; the rest are the Farm's hoop houses on the ground.
+for (const b of ghs) {
+  let cx = 0, cy = 0;
+  for (const [x, y] of b.r) { cx += x; cy += y; }
+  cx /= b.r.length; cy /= b.r.length;
+  const host = S.buildings.find((o) => o !== b && o._top != null && inRing(cx, cy, o.r));
+  if (!host) { hoopHouse(b, b._minG); continue; }
+  const wallH = 2.4, rise = 1.0;
+  const ext = new THREE.ExtrudeGeometry(new THREE.Shape(b.r.map(([x, y]) => new THREE.Vector2(x, y))), { depth: wallH + 0.05, bevelEnabled: false });
+  ext.rotateX(-Math.PI / 2);
+  ext.translate(0, host._top - 0.05, 0);
+  const sides = sliceGroup(ext.index ? ext.toNonIndexed() : ext, 1); // side walls only: no floor fighting the roof photo
+  sides.computeVertexNormals();
+  glassGeos.push(sides);
+  ext.dispose();
+  const o = axisOf(b.r);
+  const pr = pitchedRoof(b.r, Math.atan2(o.ay, o.ax), rise, 1, host._top + wallH, () => [0, 0]);
+  glassGeos.push(pr.roof);
+  if (pr.gable) glassGeos.push(pr.gable); // closes both gable ends
 }
 function addWindows(mat, key) {
   // every building its own facade: window rhythm (grid, ribbon or tall slits), sky-reflecting glass with frames,
@@ -2066,6 +2088,30 @@ addMerged(wallGeos, wallMat);
     m.renderOrder = 3; m.castShadow = !PHONE; m.receiveShadow = !PHONE;
     buildingGroup.add(m);
     addMerged(hoopRibs, landShader(lam({ color: 0x8d9094 }), "hoopRibs", 1));
+  }
+  if (glassGeos.length) {
+    const glass = landShader(lam({ color: 0xe3ecee, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }), "glassHouse", 1);
+    const g0 = glass.onBeforeCompile;
+    glass.onBeforeCompile = (sh) => { g0(sh); sh.fragmentShader = sh.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+      {
+        // sky sheen at grazing angles; glazing bars every 0.6 m, faded out before they shimmer
+        vec3 gn = normalize(vWNrm);
+        float ga = abs(gn.x) > abs(gn.z) ? vWPos.z : vWPos.x;
+        float gfr = pow(1.0 - abs(dot(gn, normalize(cameraPosition - vWPos))), 3.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.8, 0.86), gfr * 0.45);
+        float bar = smoothstep(0.0, 0.03, abs(fract(ga / 0.6) - 0.5) - 0.44) * (1.0 - smoothstep(40.0, 150.0, distance(cameraPosition, vWPos)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.64, 0.66), bar);
+        diffuseColor.a = mix(diffuseColor.a, 0.92, bar);
+      }`); };
+    glass.customProgramCacheKey = () => "glassHouse-bars";
+    const parts = glassGeos.map((g) => { const n = g.index ? g.toNonIndexed() : g; if (n.attributes.uv) n.deleteAttribute("uv"); if (!n.attributes.normal) n.computeVertexNormals(); return n; });
+    const gm = new THREE.Mesh(mergeGeometries(parts), glass);
+    gm.renderOrder = 3; // after roads (1) and fences (2), like the hoop skins
+    gm.castShadow = false; // the roof photo already holds the real greenhouse shadows
+    gm.receiveShadow = !PHONE;
+    buildingGroup.add(gm);
+    glassGeos.forEach((g) => g.dispose());
+    buildingMats.push(glass); // warms with its host when the Campus layer is on
   }
   if (posts.length) {
     const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), landShader(lam({ color: 0x5f554a }), "posts", 1), posts.length);
@@ -2330,7 +2376,7 @@ async function buildStructures() {
   const SJ = await fetch("data/structures.json?v=" + BUILD).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!SJ) return;
   const gAt = (x, y) => groundY(x, y);
-  const wood = landShader(lam({ color: 0x7d7266 }), "pierDeck", 1);
+  const wood = landShader(lam({ color: 0xb0aea0 }), "pierDeck", 1); // the photo's sunlit deck, before the planks darken it
   {
     const b0 = wood.onBeforeCompile;
     wood.onBeforeCompile = (sh) => { b0(sh); sh.fragmentShader = sh.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
@@ -2370,7 +2416,7 @@ async function buildStructures() {
   const inPoly = (x, y, ring) => inRing(x, y, ring);
   // piers: the wharf (all its pieces) shares one deck, level with the street it leaves from
   let wharfDeck = -Infinity;
-  for (const p of SJ.piers || []) if (p.wharf) for (const [x, y] of p.l) { const g0 = gAt(x, y); if (g0 > 0.9) wharfDeck = Math.max(wharfDeck, g0); }
+  for (const p of SJ.piers || []) if (p.wharf) for (const [x, y] of (p.l || p.a)) { const g0 = gAt(x, y); if (g0 > 0.9) wharfDeck = Math.max(wharfDeck, g0); }
   if (!(wharfDeck > 2)) wharfDeck = 7;
   for (const p of SJ.piers || []) {
     const ring = p.a || null, line = p.l || null;
@@ -2380,19 +2426,28 @@ async function buildStructures() {
     const deck = p.wharf ? wharfDeck : land > 2 ? land : 1.1; // the street it leaves from, or a floating dock
     if (line) STRUCT.piers.push({ line, w: p.w || 4, deck });
     if (ring) {
+      // clockwise in map x/y, so the fascia quads face outward
+      if (!THREE.ShapeUtils.isClockWise(ring.map(([x, y]) => new THREE.Vector2(x, y)))) ring.reverse();
       STRUCT.piers.push({ ring, deck });
-      const shape = new THREE.Shape(ring.map(([x, y]) => new THREE.Vector2(x, y)));
-      for (const [i0, i1, i2] of THREE.ShapeUtils.triangulateShape(shape.getPoints(), [])) {
-        for (const k of [i0, i2, i1]) deckP.push(ring[k][0], deck, -ring[k][1]);
+      // earcut returns counter-clockwise triangles: in that order they face up once mapped to (x, deck, -y)
+      for (const [i0, i1, i2] of THREE.ShapeUtils.triangulateShape(ring.map(([x, y]) => new THREE.Vector2(x, y)), [])) {
+        for (const k of [i0, i1, i2]) deckP.push(ring[k][0], deck, -ring[k][1]);
+        for (const k of [i0, i2, i1]) sideP.push(ring[k][0], deck - 0.8, -ring[k][1]); // underside, seen from the beach
       }
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i], b = ring[(i + 1) % ring.length];
         quad(sideP, [a[0], deck, -a[1]], [b[0], deck, -b[1]], [b[0], deck - 0.8, -b[1]], [a[0], deck - 0.8, -a[1]]);
       }
-      // pilings on a grid under the deck, wherever it stands over water
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-      for (const [x, y] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-      if (deck > 2) for (let y = y0 + 2; y < y1; y += 4.5) for (let x = x0 + 2; x < x1; x += 4.5) {
+      // pilings in bents square to the deck's longest side, wherever it stands over water or sand
+      let best = 0, cs = 1, sn = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (L > best) { best = L; cs = (b[0] - a[0]) / L; sn = (b[1] - a[1]) / L; }
+      }
+      let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+      for (const [x, y] of ring) { const u = x * cs + y * sn, v = y * cs - x * sn; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+      if (deck > 2) for (let u = u0 + 2; u < u1; u += 4.5) for (let v = v0 + 1.5; v < v1; v += 4) {
+        const x = u * cs - v * sn, y = u * sn + v * cs;
         if (!inPoly(x, y, ring) || gAt(x, y) > deck - 1.5) continue;
         pileM.push([x, y, Math.min(gAt(x, y), 0) - 3, deck - 0.6]);
       }
@@ -2465,7 +2520,7 @@ async function buildStructures() {
   add(deckP, wood); add(sideP, dark); add(rockP, rock); add(conP, concrete); add(asphP, asphalt); add(railP, steel);
   const cols = [...pileM.map(([x, y, b0, t]) => [x, y, b0, t, 0.22, 2]), ...colM];
   if (cols.length) {
-    const cyl = new THREE.CylinderGeometry(1, 1, 1, 8).translate(0, 0.5, 0);
+    const cyl = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).translate(0, 0.5, 0); // caps are never seen
     for (const [kind, mat] of [[2, dark], [0, concrete], [1, steel]]) {
       const list = cols.filter((c) => c[5] === kind);
       if (!list.length) continue;
