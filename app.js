@@ -50,7 +50,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261128e"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261128f"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const E = S.extent, SF = S.surface, C = S.context;
@@ -109,6 +109,16 @@ renderer.toneMappingExposure = 0.62;
 renderer.shadowMap.enabled = !PHONE;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const MAX_ANISO = renderer.capabilities.getMaxAnisotropy();
+// Photos are closed once they're on the GPU (halves their memory), so three.js can't re-send them after a GPU reset.
+// Reload instead: go() keeps the stop in the hash, so the walk comes back at the same stop.
+canvas.addEventListener("webglcontextrestored", () => {
+  let prev = 0; try { prev = +sessionStorage.getItem("glReload") || 0; } catch { /* storage blocked */ }
+  if (Date.now() - prev < 60000) { // the GPU keeps dropping us: don't loop
+    $("#loading").classList.remove("done"); setLoading("The graphics reset. Reload the page to continue."); return;
+  }
+  try { sessionStorage.setItem("glReload", String(Date.now())); } catch { /* storage blocked */ }
+  location.reload();
+});
 
 const scene = new THREE.Scene();
 const FOG = new THREE.Color(0xbcc8d2);
@@ -1007,6 +1017,7 @@ const TREES = { full: PHONE ? 4 : 9, simple: PHONE ? 14 : 46 };
 const LOD = { hi: PHONE ? 5 : 18, md: PHONE ? 22 : 56, busy: 0, max: 4, queue: [] };
 function tileURL(t, lvl) { return DV("data/" + (lvl === 2 ? TL.hi : TL.md).replace("{r}", t.r).replace("{c}", t.c)); }
 function requestTile(t, lvl) {
+  if (t.retryAt && t.retryAt[lvl] > performance.now()) return;
   if (t.tex[lvl] || t.loading[lvl]) return;
   t.loading[lvl] = true;
   LOD.queue.push({ t, lvl });
@@ -1014,20 +1025,22 @@ function requestTile(t, lvl) {
 // Tiles arrive decoded off the main thread, but sending one to the GPU while the GPU is busy stalls the
 // frame (70-200 ms in a flight). So decoded tiles wait here and go up one per frame, never mid-flight.
 const UPLOADS = [];
+const lodPri = (t) => t.px || (t.rank || 0) * 1e-3; // on-screen first, then nearest off-screen
 function stepUploads(flying, frameMs) {
   if (!UPLOADS.length || flying || frameMs > 24) return;
   let bi = 0;
-  for (let i = 1; i < UPLOADS.length; i++) if (UPLOADS[i].t.px > UPLOADS[bi].t.px) bi = i;
+  for (let i = 1; i < UPLOADS.length; i++) if (lodPri(UPLOADS[i].t) > lodPri(UPLOADS[bi].t)) bi = i;
   const { t, lvl, tx } = UPLOADS.splice(bi, 1)[0];
   t.loading[lvl] = false;
   if (t.target < lvl) { tx.image?.close?.(); tx.dispose(); pump(); return; }
-  renderer.initTexture(tx);
+  renderer.initTexture(tx); tx.image?.close?.(); // on the GPU now; drop the decoded CPU copy
   t.tex[lvl] = tx;
   applyTile(t);
   pump();
+  return true;
 }
 function pump() {
-  LOD.queue.sort((a, b) => b.t.px * (b.lvl === 1 ? 1.3 : 1) - a.t.px * (a.lvl === 1 ? 1.3 : 1));
+  LOD.queue.sort((a, b) => lodPri(b.t) * (b.lvl === 1 ? 1.3 : 1) - lodPri(a.t) * (a.lvl === 1 ? 1.3 : 1));
   while (LOD.busy < LOD.max && UPLOADS.length < 8 && LOD.queue.length) {
     const { t, lvl } = LOD.queue.shift();
     if (t.target < lvl) { t.loading[lvl] = false; continue; }
@@ -1042,11 +1055,17 @@ function pump() {
       tx.needsUpdate = true;
       UPLOADS.push({ t, lvl, tx }); // t.loading stays set until it's on the GPU, so it isn't fetched twice
       pump();
-    }, undefined, () => { LOD.busy--; t.loading[lvl] = false; pump(); });
+    }, undefined, () => {
+      LOD.busy--; t.loading[lvl] = false;
+      t.tries ||= {}; t.retryAt ||= {};
+      t.tries[lvl] = (t.tries[lvl] || 0) + 1;
+      t.retryAt[lvl] = performance.now() + 1000 * 2 ** Math.min(5, t.tries[lvl]); // back off instead of refetching every 6 frames
+      pump();
+    });
   }
 }
 function applyTile(t) {
-  const lvl = t.tex[2] && t.target >= 2 ? 2 : t.tex[1] && t.target >= 1 ? 1 : t.tex[2] ? 2 : 0;
+  const lvl = t.tex[2] && t.target >= 2 ? 2 : t.tex[1] && t.target >= 1 ? 1 : t.tex[2] && t.target >= 1 ? 2 : 0;
   const map = lvl ? t.tex[lvl] : t.baseMap;
   if (t.mat.map !== map) t.mat.map = map;
   for (const l of [1, 2]) {
@@ -1067,12 +1086,15 @@ function updateLOD() {
     sph.set(t.center, t.radius);
     const vis = frustum.intersectsSphere(sph);
     const d = Math.max(20, camera.position.distanceTo(t.center) - t.radius * 0.6);
-    t.px = vis ? (TW * k) / d : 0;
+    const pxD = (TW * k) / d;
+    t.px = vis ? pxD : 0;            // trees, fades and upload priority use it
+    t.rank = vis ? pxD : pxD * 0.5;  // off-screen tiles keep a photo by distance, at half weight
   }
-  const order = [...tiles].sort((a, b) => b.px - a.px);
+  // on-screen tiles claim the budget first; nearby off-screen tiles keep photos only with what is left
+  const order = [...tiles].sort((a, b) => (b.px > 0) - (a.px > 0) || b.rank - a.rank);
   let hi = 0, md = 0;
   for (const t of order) {
-    let want = t.px > 1100 ? 2 : t.px > 260 ? 1 : 0;
+    let want = t.rank > (t.target === 2 ? 900 : 1100) ? 2 : t.rank > (t.target >= 1 ? 210 : 260) ? 1 : 0;
     if (want === 2 && hi >= LOD.hi) want = 1;
     if (want >= 1 && md >= LOD.md) want = 0;
     if (want === 2) hi++;
@@ -1084,7 +1106,7 @@ function updateLOD() {
   }
   pump();
   qtUpdate(k);
-  updateCityRoofs();
+  updateCityRoofs(k);
   updateFar();
   // 3D trees for the nearest tiles; farther tiles keep the canopy surface.
   // Tree detail follows how big a tile looks in CSS pixels, not device pixels: on a Retina screen the
@@ -1506,7 +1528,13 @@ function qtPump() {
       tx.wrapS = tx.wrapT = THREE.ClampToEdgeWrapping;
       QT.uploads.push({ n, tx });
       qtPump();
-    }, undefined, () => { QT.busy--; n.state = 3; qtPump(); }); // 3 = failed: never ask again, draw the parent
+    }, undefined, () => {
+      QT.busy--;
+      n.tries = (n.tries || 0) + 1;
+      if (n.tries >= 4) n.state = 3; // 3 = gave up: the parent keeps drawing this ground (a fresh node after eviction tries again)
+      else { n.state = 0; n.retryAt = performance.now() + 1000 * 2 ** n.tries; } // retry after 2 s, 4 s, 8 s
+      qtPump();
+    });
   }
 }
 // decoded tiles go to the GPU a few per frame, so streaming never stalls a frame
@@ -1517,7 +1545,7 @@ function qtUploads(frameMs) {
   while (budget-- > 0 && QT.uploads.length) {
     const { n, tx } = QT.uploads.shift();
     if (n.dead) { tx.image?.close?.(); tx.dispose(); budget++; continue; } // its parent was let go while it loaded
-    renderer.initTexture(tx);
+    renderer.initTexture(tx); tx.image?.close?.();
     n.tex = tx;
     n.state = 2;
     QT.loaded++;
@@ -1527,21 +1555,29 @@ function qtUploads(frameMs) {
 // let go of a node's photo and mesh, and everything below it
 function qtFree(n) {
   if (n.kids) { for (const c of n.kids) { qtFree(c); c.dead = true; } n.kids = null; }
-  if (n.L < 5) return; // levels 1-4 share the level-1 photos; their meshes are cheap and stay
-  if (n.mesh) { QT.group.remove(n.mesh); n.mesh.geometry.dispose(); n.mesh.material.dispose(); n.mesh = null; }
+  // every node owns its geometry; levels 1-4 share QT.l1Mats, so only levels 5-7 dispose their material
+  if (n.mesh) { QT.group.remove(n.mesh); n.mesh.geometry.dispose(); if (n.L >= 5) n.mesh.material.dispose(); n.mesh = null; }
+  if (n.L < 5) return;
   if (n.tex) { n.tex.image?.close?.(); n.tex.dispose(); n.tex = null; QT.loaded--; }
   n.state = 0;
 }
 function qtEvict() {
   if (QT.loaded <= QT.budget) return;
-  // the parts of the quadtree that weren't looked at this time, oldest first; freeing a node frees its subtree
-  const all = [];
-  const walk = (n) => { if (n.kids) { if (n.used < QT.stamp - 1) all.push(n); else n.kids.forEach(walk); } };
+  // bottom-up, oldest first: only level 4+ parents whose kids are all leaves and weren't wanted in the last two updates
+  const cand = [];
+  const walk = (n) => {
+    if (!n.kids || !n.kids.length) return;
+    let leaves = true, last = 0;
+    for (const c of n.kids) { if (c.kids) leaves = false; if (c.used > last) last = c.used; }
+    if (leaves && n.L >= 4 && last < QT.stamp - 1) cand.push([last, n]);
+    else for (const c of n.kids) walk(c);
+  };
   QT.roots.forEach(walk);
-  all.sort((a, b) => a.used - b.used);
-  for (const n of all) {
+  cand.sort((a, b) => a[0] - b[0]);
+  for (const [, n] of cand) {
     if (QT.loaded <= QT.budget * 0.85) break;
-    if (n.kids) { for (const c of n.kids) { qtFree(c); c.dead = true; } n.kids = null; }
+    for (const c of n.kids) { qtFree(c); c.dead = true; }
+    n.kids = null;
   }
 }
 const qtV = new THREE.Vector3();
@@ -1550,7 +1586,7 @@ function qtUpdate(k) {
   QT.stamp++;
   for (const m of QT.drawn) m.visible = false;
   QT.drawn.length = 0;
-  const cam = camera.position;
+  const cam = camera.position, now = performance.now();
   const visit = (n) => {
     if (n.under) return;
     sph.set(n.center, n.radius);
@@ -1571,7 +1607,7 @@ function qtUpdate(k) {
         c.used = QT.stamp; c.prio = px * 0.5;
         if (c.state === 2) continue;
         ready = false;
-        if (c.state !== 3) qtRequest(c); // 3 = failed to load: this node keeps drawing that ground itself
+        if (c.state !== 3 && !(c.retryAt > now)) qtRequest(c); // waiting out a retry, or gave up: this node keeps drawing that ground
       }
       if (ready && kids.length) { kids.forEach(visit); return; }
     }
@@ -1609,6 +1645,7 @@ setLoading("Adding the coast");
     ctxMaps[j * n + i] = map;
   }
   QT.l1 = ctxMaps; QT.n1 = n; QT.inset = inset;
+  for (const t of ctxMaps) { renderer.initTexture(t); t.image?.close?.(); } // on the GPU; free the decoded copies
   QT.idx = await fetch("data/city/index.json?v=" + BUILD).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (QT.idx) for (const [L, list] of Object.entries(QT.idx.levels)) QT.has[L] = new Set(list);
   for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) QT.roots.push(qtNode(1, c, r));
@@ -1640,6 +1677,7 @@ setLoading("Adding the coast");
   ]);
   outerTex.colorSpace = THREE.SRGBColorSpace;
   outerTex.anisotropy = MAX_ANISO;
+  renderer.initTexture(outerTex); outerTex.image?.close?.();
   if (EXAG !== 1) for (let k = 0; k < outerH.length; k++) outerH[k] *= EXAG;
   const outerAt = sampler(outerH, O.cols, O.rows, O.xmin, O.xmax, O.ymin, O.ymax);
   const og = new THREE.PlaneGeometry(O.xmax - O.xmin, O.ymax - O.ymin, PHONE ? 160 : 260, PHONE ? 180 : 300);
@@ -2459,7 +2497,7 @@ const cityMats = [];
 // Every building's real roof: a 1 m photo atlas for all of them (always on), and 0.24 m atlas pages per 1 km block
 // that load when the camera comes within about a kilometre (tools/city_roofs.py). Roof shapes (flat, gable, hip) are
 // read from the photo. Houses get house walls (lap siding, a few windows); bigger buildings get facades.
-const CITY = { hi: [], loaded: 0, budget: 8, busy: 0 };
+const CITY = { hi: [], loaded: 0, budget: 8, busy: 0, up: [] };
 const HOUSE_TONES = [0xe9e4d8, 0xd9cdb6, 0xc8b89a, 0xe6dcc2, 0xb9b3a6, 0xcfd3cc, 0xa9b0a3, 0xd8c7a8, 0xbfc4c8, 0xeae6df];
 async function loadCity() {
   if (PHONE) return;
@@ -2467,6 +2505,7 @@ async function loadCity() {
   if (!CJ || !CJ.b || !CJ.b.length) return;
   const X = CJ.x || [];
   const loTex = await Promise.all((CJ.lo || []).map((f) => loadBitmapTex(DV("data/" + f)).catch(() => null)));
+  for (const t of loTex) if (t) { renderer.initTexture(t); t.image?.close?.(); }
   const wp = [], wc = [], ws = [];                       // walls
   const plain = { p: [], c: [] };                        // roofs with no photo: their mean colour
   const lo = (CJ.lo || []).map(() => ({ p: [], uv: [] })); // roofs on the 1 m pages
@@ -2569,27 +2608,33 @@ async function loadCity() {
   });
 }
 // near blocks swap their roofs to the 0.24 m photos (checked with the other levels of detail)
-function updateCityRoofs() {
+function updateCityRoofs(k) {
   if (!CITY.hi.length) return;
-  const stamp = performance.now();
+  const stamp = performance.now(), cp = camera.position;
   const want = [];
   for (const p of CITY.hi) {
-    const d = camera.position.distanceTo(p.center);
+    // distance to the nearest point of the 1 km block, not its centre
+    const dx = Math.max(Math.abs(cp.x - p.center.x) - 500, 0), dz = Math.max(Math.abs(cp.z - p.center.z) - 500, 0);
+    const dn = Math.max(1, Math.hypot(dx, dz, cp.y - p.center.y));
+    // sharp page once a 1 m texel would cover > ~1.1 device px; keep it until 0.9 (hysteresis)
+    const sharp = k / dn > (p.state === 2 ? 0.9 : 1.1);
     sph.set(p.center, 760);
-    const ok = d < 1500 && frustum.intersectsSphere(sph);
-    if (ok) { p.used = stamp; want.push([d, p]); }
-    if (ok && p.state === 2 && !p.mesh.visible) dbg("cityHi" + p.k);
-    p.mesh.visible = ok && p.state === 2;
+    if (sharp && frustum.intersectsSphere(sph)) { p.used = stamp; want.push([dn, p]); } // frustum only orders loads / keeps residency
+    const vis = sharp && p.state === 2; // three.js frustum-culls the mesh itself: no stale-frustum pop at screen edges
+    if (vis && !p.mesh.visible) dbg("cityHi" + p.k);
+    p.mesh.visible = vis;
   }
+  // decoded pages no longer wanted (passed mid-flight) are dropped, not uploaded
+  CITY.up = CITY.up.filter(([p, t]) => {
+    if (stamp - p.used < 1500) return true;
+    t.image?.close?.(); t.dispose(); p.state = 0; return false;
+  });
   want.sort((a, b) => a[0] - b[0]);
   for (const [, p] of want.slice(0, CITY.budget)) {
-    if (p.state !== 0 || CITY.busy >= 3) continue;
+    if (p.state !== 0 || CITY.busy + CITY.up.length >= 3) continue; // at most 3 decoded-or-decoding pages
     p.state = 1; CITY.busy++;
-    loadBitmapTex(DV("data/" + p.file)).then((t) => {
-      CITY.busy--;
-      renderer.initTexture(t);
-      p.tex = t; p.mat.map = t; p.state = 2; CITY.loaded++;
-    }).catch(() => { CITY.busy--; p.state = 3; });
+    loadBitmapTex(DV("data/" + p.file)).then((t) => { CITY.busy--; CITY.up.push([p, t]); })
+      .catch(() => { CITY.busy--; p.state = 3; });
   }
   // let go of pages that haven't been near for a while
   if (CITY.loaded > CITY.budget) {
@@ -2600,6 +2645,16 @@ function updateCityRoofs() {
       p.tex.image?.close?.(); p.tex.dispose(); p.tex = null; p.state = 0; CITY.loaded--;
     }
   }
+}
+// city roof pages go to the GPU like ground tiles: one per frame, never mid-flight
+function stepCityUploads(flying, frameMs) {
+  if (!CITY.up.length || flying || frameMs > 24) return;
+  let bi = 0;
+  for (let i = 1; i < CITY.up.length; i++)
+    if (CITY.up[i][0].center.distanceToSquared(camera.position) < CITY.up[bi][0].center.distanceToSquared(camera.position)) bi = i;
+  const [p, t] = CITY.up.splice(bi, 1)[0];
+  renderer.initTexture(t); t.image?.close?.();
+  p.tex = t; p.mat.map = t; p.state = 2; CITY.loaded++;
 }
 
 // ---------------------------------------------------------------- a few fair-weather clouds
@@ -3668,7 +3723,7 @@ function frame(now) {
       frame.shKey = shKey;
     }
   }
-  stepUploads(flying, dt * 1000);
+  if (!stepUploads(flying, dt * 1000)) stepCityUploads(flying, dt * 1000);
   qtUploads(dt * 1000);
   // resolution is set once, early (calibrate); a mid-walk change is a visible blur and a 100+ ms stall
   if (QUALITY.cal) calibrate(now, dt);
