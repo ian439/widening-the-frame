@@ -50,7 +50,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261128d"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261128e"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const E = S.extent, SF = S.surface, C = S.context;
@@ -1648,6 +1648,10 @@ setLoading("Adding the coast");
 
   // the ocean: one surface at sea level everywhere; the land covers it
   const shoreTex = await new THREE.TextureLoader().loadAsync(DV("data/" + C.shore)).catch(() => null);
+  // the real sea floor (NOAA NCEI topobathy, depth below mean sea level, 8 m): shallows show sand and turn green,
+  // waves break where it is actually shallow (beaches, the reef off Lighthouse Point), deep water stays slate blue
+  const depthTex = C.depth ? await new THREE.TextureLoader().loadAsync(DV("data/" + C.depth.file)).catch(() => null) : null;
+  if (depthTex) { depthTex.colorSpace = THREE.NoColorSpace; depthTex.generateMipmaps = false; depthTex.minFilter = depthTex.magFilter = THREE.LinearFilter; }
   const seaMat = landShader(new THREE.MeshStandardMaterial({ color: 0x143c4a, roughness: 0.09, metalness: 0, envMapIntensity: 0.6 }), "sea", 1);
   {
     const base = seaMat.onBeforeCompile;
@@ -1655,9 +1659,11 @@ setLoading("Adding the coast");
       base(sh);
       sh.uniforms.uShore = { value: shoreTex };
       sh.uniforms.uShoreBox = { value: new THREE.Vector4(C.xmin, C.xmax, C.ymin, C.ymax) };
+      sh.uniforms.uDepth = { value: depthTex };
+      sh.uniforms.uHasDepth = { value: depthTex ? 1 : 0 };
       sh.fragmentShader = sh.fragmentShader
         .replace("uniform float uGreen;", `uniform float uGreen;
-          uniform sampler2D uShore; uniform vec4 uShoreBox;
+          uniform sampler2D uShore; uniform vec4 uShoreBox; uniform sampler2D uDepth; uniform float uHasDepth;
           // irregular sea: animated value-noise heights at three scales; gradient by finite differences
           float seaH(vec2 p, float t) {
             // swell rolling in from the west-northwest, a cross swell and wind chop, broken up by noise turned off the grid
@@ -1698,17 +1704,24 @@ setLoading("Adding the coast");
             openW = mix(1.0, smoothstep(0.07, 0.25, m), inBox);
           }
           float wn = vnoise(vec3(vWPos.xz * 0.06, uTime * 0.25));
-          float shallow = 1.0 - smoothstep(8.0, 260.0, sd);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.17, 0.155), shallow * 0.55);
-          // waves break in sets and in patches along the shore (points, reefs), not as one even white outline
+          // depth in metres from the sea-floor model (sqrt-encoded 0..60 m); without it, fall back to distance from shore
+          float dv = texture2D(uDepth, clamp(suv, 0.0, 1.0)).r;
+          float depth = uHasDepth > 0.5 && inBox > 0.5 ? dv * dv * 60.0 : sd * 0.06;
+          // water colour with depth: sand showing through the first metre or two, green-teal shelf, slate-blue deep bay
+          vec3 deepC = diffuseColor.rgb, shelfC = vec3(0.055, 0.17, 0.17), sandC = vec3(0.26, 0.31, 0.26);
+          vec3 wc = mix(shelfC, deepC, smoothstep(4.0, 26.0, depth));
+          wc = mix(sandC, wc, smoothstep(0.4, 2.8, depth));
+          diffuseColor.rgb = mix(diffuseColor.rgb, wc, inBox * openW);
+          // waves break in sets and in patches along the shore, wherever the bottom comes up to about 4 m
           float setN = smoothstep(0.35, 0.75, vnoise(vec3(vWPos.xz * 0.012, uTime * 0.05)));
           float rows = 0.5 + 0.5 * sin(sd * 0.19 - uTime * 0.9 + wn * 6.0);
-          float crest = smoothstep(0.86, 0.985, rows) * (1.0 - smoothstep(10.0, 70.0 + wn * 30.0, sd)) * setN;
-          float wash = (1.0 - smoothstep(0.0, 4.0 + wn * 5.0, sd)) * mix(0.35, 1.0, setN);
+          float surfZone = (1.0 - smoothstep(2.0, 4.5 + wn * 1.5, depth)) * step(0.15, depth + sd * 0.01);
+          float crest = smoothstep(0.86, 0.985, rows) * surfZone * setN;
+          float wash = (1.0 - smoothstep(0.0, 0.9 + wn * 0.6, depth)) * (1.0 - smoothstep(0.0, 14.0, sd)) * mix(0.35, 1.0, setN);
           float lace = vnoise(vec3(vWPos.xz * 0.35, uTime * 0.3)) * 0.6 + vnoise(vec3(vWPos.xz * 1.3, uTime * 0.5)) * 0.4;
           float foam = clamp(crest * 0.9 + wash * 0.8, 0.0, 1.0) * smoothstep(0.25, 0.7, lace + 0.2 * crest);
           // old foam drifting behind the breakers, in faint lace
-          foam = max(foam, (1.0 - smoothstep(20.0, 110.0, sd)) * smoothstep(0.62, 0.8, lace) * 0.25 * setN);
+          foam = max(foam, (1.0 - smoothstep(3.0, 7.0, depth)) * smoothstep(0.62, 0.8, lace) * 0.25 * setN);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.93), foam * openW);
           // river and lagoon water: still, dark and green-brown with what it carries, no surf
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.075, 0.06), (1.0 - openW) * 0.85);`);
