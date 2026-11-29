@@ -15,7 +15,12 @@ const $ = (s) => document.querySelector(s);
 const COLORS = { farm: 0xa8c495, chadwick: 0xe8c27a, quarry: 0xe9a46a, selib: 0xe9a46a, route: 0xe9a46a };
 const CSSC = { farm: "#a8c495", chadwick: "#e8c27a", quarry: "#e9a46a", selib: "#e9a46a" };
 const LAYER_SW = { frame: "#a8c495", campus: "#e8dccb", route: "#e9a46a", beyond: "#c98d5f" };
-const SUN_AZ = 296, SUN_EL = 40; // degrees: from the west-northwest, matching the photo's shadows
+// ?sun=az,el overrides the sun for tuning against a still (with the hi tiles loaded)
+const SUN_Q = (new URLSearchParams(location.search).get("sun") || "").split(",");
+const sunArg = (s, d) => (s != null && s.trim() !== "" && Number.isFinite(+s) ? +s : d);
+// degrees: azimuth from north, clockwise. The 2025 county photo's shadows fall due east (darkest footprint band at
+// az 265-270): a summer afternoon. (az 296 at el 40 is impossible at 37 N.)
+const SUN_AZ = sunArg(SUN_Q[0], 266), SUN_EL = sunArg(SUN_Q[1], 40);
 
 const stage = $("#stage");
 const canvas = $("#scene");
@@ -157,11 +162,13 @@ scene.add(makeSky());
 }
 // Light is calibrated for Lambert surfaces (both terms divide by pi): flat sunlit ground = (sun*sin(el) + sky) / pi ~ 1.0,
 // so the aerial photo shows its own colours in the sun, and shade (sky only) sits near half.
-const LIGHT = { sky: 1.62, sun: 2.45 };
-const hemi = new THREE.HemisphereLight(0xf4f6fa, 0x7d6f5c, LIGHT.sky);
+// Blue skylight (~10,000 K) against a warm sun (~5,500 K): flat sunlit ground = (sun*sin(el)*sunCol + sky*skyCol)/pi = 1,
+// so the aerial photo shows its own colours in the sun; flat shade ~0.33 with B/R ~1.33. Re-solve LIGHT.sun if SUN_EL changes.
+const LIGHT = { sky: 1.22, sun: 3.47 };
+const hemi = new THREE.HemisphereLight(0xe1efff, 0x7d6f5c, LIGHT.sky);
 scene.add(hemi);
 const lam = (o) => new THREE.MeshLambertMaterial({ toneMapped: false, ...o });
-const sun = new THREE.DirectionalLight(0xfffaf2, LIGHT.sun);
+const sun = new THREE.DirectionalLight(0xfff8ef, LIGHT.sun);
 sun.castShadow = !PHONE;
 sun.shadow.mapSize.set(2048, 2048);
 renderer.shadowMap.autoUpdate = false; // shadows are recomputed only when the view moves (see the frame loop)
@@ -182,6 +189,8 @@ const U = {
   uSunHaze: { value: new THREE.Color(0xf3dcc0) },
   uAO: { value: null },
   uAOBox: { value: new THREE.Vector4(E.xmin, E.xmax, E.ymin, E.ymax) },
+  // the County photo is white-balanced warm: a luminance-neutral cool correction for anything coloured from it
+  uWB: { value: new THREE.Vector3(0.95, 1.0, 1.15) },
 };
 // where the photo shows crops (tools/crops.py): up close those pixels turn to tilled soil and the 3D plants stand in
 {
@@ -218,6 +227,7 @@ const FRAME_GLSL = `
         diffuseColor.rgb = mix(diffuseColor.rgb, soil, smoothstep(0.15, 0.7, cm) * uCropShow * 0.9);
       }
       // lush season: the 2025 flight was in dry summer; show grass and leaves green (soil, paths, roofs untouched)
+      vec3 wbP = mix(vec3(1.0), uWB, uPhoto); // the photo's warm white balance, corrected
       {
         vec3 c0 = diffuseColor.rgb;
         float L0 = dot(c0, vec3(0.2126, 0.7152, 0.0722));
@@ -228,7 +238,13 @@ const FRAME_GLSL = `
         // and the small-scale light/dark of real turf (mowing stripes, clumps, bare patches) comes through from the photo
         lush = mix(lush, c0 * vec3(0.62, 0.97, 0.62), 0.4);
         lush *= mix(0.9, 1.08, vnoise(vWPos * 0.21)) * mix(0.94, 1.04, vnoise(vWPos * 1.3));
-        diffuseColor.rgb = mix(c0, lush, veg * uGrade * uGreen);
+        diffuseColor.rgb = mix(c0 * wbP, lush, veg * uGrade * uGreen);
+      }
+      // shade: the County photo clips tree and building shadows to near-black. Real shade under a clear sky is a dark slate
+      // green-grey, so the darkest pixels get a cool floor (additive, fading out by linear luminance 0.05). Land only.
+      if (uIsBuilding < 0.5) {
+        float Ls = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        diffuseColor.rgb += vec3(0.016, 0.023, 0.025) * (1.0 - smoothstep(0.0, 0.05, Ls));
       }
       // up close the 3-inch photo goes soft; fine clods and grain in the soil (and grass) fill in below its pixels
       if (uIsBuilding < 0.5) {
@@ -251,12 +267,8 @@ const FRAME_GLSL = `
         float inA = step(0.0, auv.x) * step(auv.x, 1.0) * step(0.0, auv.y) * step(auv.y, 1.0);
         diffuseColor.rgb *= mix(1.0, texture2D(uAO, clamp(auv, 0.0, 1.0)).r, inA);
       }
-      // relief: the photo was shot from straight above, so it can't show which slopes face the sun. Slopes turned toward
-      // the sun get a little more light and slopes turned away a little less, so the hills read from the air.
-      if (uIsBuilding < 0.5) {
-        float rl = dot(normalize(vWNrm), uSunDir) / max(uSunDir.y, 0.25);
-        diffuseColor.rgb *= clamp(mix(1.0, rl, 0.55), 0.6, 1.3);
-      }
+      // no extra relief term: the aerial photo already holds the real sun's slope shading (~1.6:1 sun-facing vs away on
+      // open campus slopes), and Lambert on the 1.5x normals adds more. A third pass made ravines muddy and sunny faces chalky.
       float steep = (1.0 - uIsBuilding) * smoothstep(0.18, 0.7, 1.0 - normalize(vWNrm).y);
       // forest floor: when the 3D trees stand on this ground, the photo's treetops become shaded understory
       float under = uGround * smoothstep(2.0, 6.0, vFol.x);
@@ -311,7 +323,10 @@ const HAZE_GLSL = `
     gl_FragColor.rgb = mix(gl_FragColor.rgb, fcol, clamp(ff, 0.0, 1.0));
   }
 #endif`;
-function landShader(mat, key, isBuilding = 0, grade = isBuilding ? 0 : 1) {
+// opts.leak: share of the sun that gets through a 3D shadow (the photo already holds the real shadows, sun matched to it)
+// opts.photo: 1 = colour comes from the County photo, so it takes the white-balance fix (uWB)
+function landShader(mat, key, isBuilding = 0, grade = isBuilding ? 0 : 1, opts = {}) {
+  const leak = opts.leak ?? (isBuilding ? 0 : 0.4), photo = opts.photo ?? 0;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = sh.vertexShader
@@ -320,11 +335,18 @@ function landShader(mat, key, isBuilding = 0, grade = isBuilding ? 0 : 1) {
       .replace("#include <fog_vertex>", "#include <fog_vertex>\n#ifdef USE_INSTANCING\nvWPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif");
     sh.uniforms.uGround = mat.userData.uGround || { value: 0 };
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nvarying vec2 vFol;\n${NOISE_GLSL}\nuniform float uGround;\nuniform vec3 uFocus;\nuniform float uFocusAmt;\nuniform float uFrameRot;\nuniform float uBeyond;\nuniform float uTime;\nuniform float uGreen;\nuniform vec3 uSunDir;\nuniform vec3 uSunHaze;\nuniform sampler2D uAO;\nuniform vec4 uAOBox;\nuniform sampler2D uCropA;\nuniform vec4 uCropBoxA;\nuniform sampler2D uCropB;\nuniform vec4 uCropBoxB;\nuniform float uCropShow;\nconst float uIsBuilding = ${isBuilding.toFixed(1)};\nconst float uGrade = ${grade.toFixed(1)};`)
+      .replace("#include <common>", `#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nvarying vec2 vFol;\n${NOISE_GLSL}\nuniform float uGround;\nuniform vec3 uFocus;\nuniform float uFocusAmt;\nuniform float uFrameRot;\nuniform float uBeyond;\nuniform float uTime;\nuniform float uGreen;\nuniform vec3 uSunDir;\nuniform vec3 uSunHaze;\nuniform sampler2D uAO;\nuniform vec4 uAOBox;\nuniform sampler2D uCropA;\nuniform vec4 uCropBoxA;\nuniform sampler2D uCropB;\nuniform vec4 uCropBoxB;\nuniform float uCropShow;\nuniform vec3 uWB;\nconst float uIsBuilding = ${isBuilding.toFixed(1)};\nconst float uGrade = ${grade.toFixed(1)};\nconst float uPhoto = ${photo.toFixed(1)};`)
       .replace("#include <color_fragment>", "#include <color_fragment>\n" + FRAME_GLSL)
       .replace("#include <fog_fragment>", HAZE_GLSL);
+    if (leak > 0) {
+      // the photo already holds these same shadows: let some sun through 3D shadows here so they don't double up
+      const chunk = THREE.ShaderChunk.lights_fragment_begin, hook = "? getShadow( directionalShadowMap";
+      if (!chunk.includes(hook)) console.warn("landShader: shadow leak hook not found");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <lights_fragment_begin>",
+        chunk.replace(hook, `? ${leak.toFixed(3)} + ${(1 - leak).toFixed(3)} * getShadow( directionalShadowMap`));
+    }
   };
-  mat.customProgramCacheKey = () => key + "|" + isBuilding + "|" + grade;
+  mat.customProgramCacheKey = () => key + "|" + isBuilding + "|" + grade + "|" + leak + "|" + photo;
   return mat;
 }
 
@@ -383,7 +405,7 @@ for (let r = 0; r < TL.rows; r++) {
     map.offset.set(c / TL.cols, 1 - (r + 1) / TL.rows);
     const mat = lam({ map });
     mat.userData.uGround = { value: 0 };
-    landShader(mat, "land");
+    landShader(mat, "land", 0, 1, { photo: 1 });
     const mesh = new THREE.Mesh(g, mat);
     // the ground takes shadows but doesn't cast them: with a 40-degree sun its own shadows cover <0.1% of any view,
     // and as a caster it was ~3/4 of every shadow-map redraw
@@ -621,8 +643,8 @@ const TREE_GEO = {
   brd: [null, [{ cards: broadleafCards(2, 7), core: broadleafCore(2, 0) }],
         variants(NV, (v) => { BLOBS = makeBlobs(3 + (v % 2)); const nb = PHONE ? 3 : 3 + (v % 2); return { cards: broadleafCards(nb, PHONE ? 10 : 15), core: broadleafCore(nb, 1) }; })],
 };
-function treeShader(mat, key) {
-  landShader(mat, key, 1, 1);
+function treeShader(mat, key, o = {}) {
+  landShader(mat, key, 1, o.grade ?? 1, { leak: o.leak ?? 0.3, photo: o.photo ?? 1 });
   const base = mat.onBeforeCompile;
   mat.onBeforeCompile = (sh) => {
     base(sh);
@@ -702,7 +724,7 @@ function forestMats() {
   return {
     fade,
     con: withFade(cardMat(SPRAY_TEX, "spray"), fade), brd: withFade(cardMat(LEAF_TEX, "leaves"), fade),
-    core: withFade(makeCoreMat(), fade), bark: withFade(barkShader(treeShader(lam({}), "bark")), fade),
+    core: withFade(makeCoreMat(), fade), bark: withFade(barkShader(treeShader(lam({}), "bark", { photo: 0, leak: 0 })), fade),
   };
 }
 const TCOLOR = new THREE.Color(), TQ = new THREE.Quaternion(), TS = new THREE.Vector3(), TP = new THREE.Vector3(), TM = new THREE.Matrix4(), UPY = new THREE.Vector3(0, 1, 0);
@@ -1271,7 +1293,7 @@ const CROP_KIND = [
 function cropMats() {
   const f = CROP.fade;
   return CROP_KIND.map((k, i) => {
-    const m = withFade(treeShader(lam({ map: cropLeafTex(k.tex), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "crop" + i), f);
+    const m = withFade(treeShader(lam({ map: cropLeafTex(k.tex), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "crop" + i, { photo: 0 }), f);
     // a leaf is lit the same from either side (thin, translucent); without this its underside takes light from below and goes black
     const b = m.onBeforeCompile, key = m.customProgramCacheKey();
     m.onBeforeCompile = (sh) => { b(sh); sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);"); };
@@ -1496,9 +1518,9 @@ function qtGeometry(n) {
 // one shared material per level-1 photo for every node of levels 1-4 inside it
 QT.l1Mats = [];
 function qtMaterial(n) {
-  if (n.L >= 5) return landShader(lam({ map: n.tex }), "land");
+  if (n.L >= 5) return landShader(lam({ map: n.tex }), "land", 0, 1, { photo: 1 });
   const k = 2 ** (n.L - 1), idx = Math.floor(n.r / k) * QT.n1 + Math.floor(n.c / k);
-  return (QT.l1Mats[idx] ||= landShader(lam({ map: QT.l1[idx] }), "land"));
+  return (QT.l1Mats[idx] ||= landShader(lam({ map: QT.l1[idx] }), "land", 0, 1, { photo: 1 }));
 }
 function qtMesh(n) {
   if (n.mesh) return n.mesh;
@@ -1690,7 +1712,7 @@ setLoading("Adding the coast");
     op.setY(k, deep ? outerAt(x, y) - 200 : outerAt(x, y) - 3);
   }
   og.computeVertexNormals();
-  scene.add(new THREE.Mesh(og, landShader(lam({ map: outerTex }), "land")));
+  scene.add(new THREE.Mesh(og, landShader(lam({ map: outerTex }), "land", 0, 1, { photo: 1 })));
 
   // the ocean: one surface at sea level everywhere; the land covers it
   const shoreTex = await new THREE.TextureLoader().loadAsync(DV("data/" + C.shore)).catch(() => null);
@@ -2014,7 +2036,7 @@ function addWindows(mat, key) {
   return mat;
 }
 const wallMat = addWindows(landShader(lam({ vertexColors: true }), "walls", 1), "walls-windows");
-const roofMats = roofPages.map((t) => landShader(lam({ map: t }), "roofs", 1));
+const roofMats = roofPages.map((t) => landShader(lam({ map: t }), "roofs", 1, 0, { leak: 0.4, photo: 1 }));
 const plainRoofMat = landShader(lam({ color: 0x9a948a }), "roofsPlain", 1);
 const buildingMats = [wallMat, ...roofMats, plainRoofMat];
 const buildingGroup = new THREE.Group();
@@ -2592,15 +2614,15 @@ async function loadCity() {
     return m;
   };
   mk([["position", wp, 3], ["color", wc, 3], ["aSeed", ws, 1], ["aBase", wb, 1]], addWindows(landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityWalls", 1), "cityWalls-windows"));
-  if (plain.p.length) mk([["position", plain.p, 3], ["color", plain.c, 3]], landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityRoofs", 1));
-  lo.forEach((L, k) => { if (L.p.length) mk([["position", L.p, 3], ["uv", L.uv, 2]], landShader(lam({ map: loTex[k], side: THREE.DoubleSide }), "cityRoofsPhoto", 1)); });
+  if (plain.p.length) mk([["position", plain.p, 3], ["color", plain.c, 3]], landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityRoofs", 1, 0, { photo: 1 }));
+  lo.forEach((L, k) => { if (L.p.length) mk([["position", L.p, 3], ["uv", L.uv, 2]], landShader(lam({ map: loTex[k], side: THREE.DoubleSide }), "cityRoofsPhoto", 1, 0, { leak: 0.4, photo: 1 })); });
   // the 0.24 m pages: built now, shown once their page has loaded and the camera is near that block
   hi.forEach((H, k) => {
     if (!H.p.length) return;
     const blk = CJ.hiBlock[k], bc = Math.floor(blk / 100), br = blk % 100;
     const cx = C.xmin + (bc + 0.5) * 1000, cy = C.ymax - (br + 0.5) * 1000;
     // starts on its block's 1 m page (same shader program, so nothing compiles mid-flight when the sharp page arrives)
-    const mat = landShader(lam({ map: loTex.find(Boolean), side: THREE.DoubleSide }), "cityRoofsPhoto", 1);
+    const mat = landShader(lam({ map: loTex.find(Boolean), side: THREE.DoubleSide }), "cityRoofsPhoto", 1, 0, { leak: 0.4, photo: 1 });
     const m = mk([["position", H.p, 3], ["uv", H.uv, 2]], mat);
     m.visible = false;
     m.userData.placeholder = mat.map;
