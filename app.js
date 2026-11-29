@@ -88,6 +88,8 @@ const inMain = (x, y) => x > E.xmin && x < E.xmax && y > E.ymin && y < E.ymax;
 // the ring is drawn 1.2 m under its model height (so the sea plane and the campus edge never fight it), so anything
 // standing on the ring stands on that drawn ground
 const RING_DROP = 1.2;
+// drawn sea level in DEM metres, half a 0.1 m step off the lidar's hydro-flattened water so nothing is coplanar with it
+const SEA_DEM = 1.25, SEA_Y = SEA_DEM * EXAG - RING_DROP;
 const topAt = (x, y) => (inMain(x, y) ? Math.max(surfAt(x, y), groundAt(x, y)) : ctxAt(x, y) - RING_DROP);
 const groundY = (x, y) => (inMain(x, y) ? groundAt(x, y) : ctxAt(x, y) - RING_DROP);
 const toWorld = (x, y, lift = 0) => new THREE.Vector3(x, groundY(x, y) + lift, -y);
@@ -211,10 +213,10 @@ const FRAME_GLSL = `
         float L0 = dot(c0, vec3(0.2126, 0.7152, 0.0722));
         float gr = c0.g / max(c0.r, 1e-4), bg = c0.b / max(c0.g, 1e-4);
         float veg = smoothstep(0.58, 0.7, gr) * (1.0 - smoothstep(0.5, 0.64, bg)) * smoothstep(0.004, 0.02, L0);
-        vec3 lush = L0 * vec3(0.62, 1.06, 0.46) * mix(0.62, 0.9, smoothstep(0.85, 1.1, gr));
+        vec3 lush = L0 * vec3(0.58, 1.06, 0.42) * mix(0.62, 0.9, smoothstep(0.85, 1.1, gr));
         // keep some of the photo's own texture and warmth so it reads as real grass, not paint
         // and the small-scale light/dark of real turf (mowing stripes, clumps, bare patches) comes through from the photo
-        lush = mix(lush, c0 * vec3(0.8, 0.97, 0.72), 0.4);
+        lush = mix(lush, c0 * vec3(0.62, 0.97, 0.62), 0.4);
         lush *= mix(0.9, 1.08, vnoise(vWPos * 0.21)) * mix(0.94, 1.04, vnoise(vWPos * 1.3));
         diffuseColor.rgb = mix(c0, lush, veg * uGrade * uGreen);
       }
@@ -373,7 +375,9 @@ for (let r = 0; r < TL.rows; r++) {
     mat.userData.uGround = { value: 0 };
     landShader(mat, "land");
     const mesh = new THREE.Mesh(g, mat);
-    mesh.castShadow = mesh.receiveShadow = !PHONE;
+    // the ground takes shadows but doesn't cast them: with a 40-degree sun its own shadows cover <0.1% of any view,
+    // and as a caster it was ~3/4 of every shadow-map redraw
+    mesh.castShadow = false; mesh.receiveShadow = !PHONE;
     scene.add(mesh);
     const cx = x0 + TW / 2, cy = y1 - TH / 2;
     tiles.push({ r, c, mesh, mat, baseMap: map, tex: {}, loading: {}, target: 0, px: 0, surfGeo: g, groundGeo: gg, trees: {}, treeLvl: 0,
@@ -688,7 +692,7 @@ function forestMats() {
   return {
     fade,
     con: withFade(cardMat(SPRAY_TEX, "spray"), fade), brd: withFade(cardMat(LEAF_TEX, "leaves"), fade),
-    core: withFade(makeCoreMat(), fade), bark: withFade(barkShader(landShader(lam({}), "bark", 1)), fade),
+    core: withFade(makeCoreMat(), fade), bark: withFade(barkShader(treeShader(lam({}), "bark")), fade),
   };
 }
 const TCOLOR = new THREE.Color(), TQ = new THREE.Quaternion(), TS = new THREE.Vector3(), TP = new THREE.Vector3(), TM = new THREE.Matrix4(), UPY = new THREE.Vector3(0, 1, 0);
@@ -703,7 +707,10 @@ function liftCrown(kind) {
   const l = Math.max(Math.min(1, HSL.l * (kind === "brd" ? 1.25 : 1.3)), kind === "brd" ? 0.17 : 0.14);
   TCOLOR.setHSL(h, sat, l);
 }
-const REDWOOD_BARK = new THREE.Color(0x5b3424), OAK_BARK = new THREE.Color(0x4a4238);
+// bark seen in the forest's shade: weathered cinnamon-grey redwood/fir, grey oak. Phones draw no shadow map,
+// so their bark takes a fixed share of the canopy's shade instead (0.45 of linear light)
+const BARK_K = PHONE ? 0.45 : 1;
+const REDWOOD_BARK = new THREE.Color(0x6a4c3e).multiplyScalar(BARK_K), OAK_BARK = new THREE.Color(0x5a554e).multiplyScalar(BARK_K);
 function buildTrees(t, lvl) {
   const ti = t.r * TL.cols + t.c, a = TR.offsets[ti], b = TR.offsets[ti + 1];
   const recs = { con: [], tall: [], brd: [] };
@@ -747,7 +754,7 @@ function buildTrees(t, lvl) {
       core.setColorAt(k, TCOLOR);
       // small trees inside the gardens are the orchards: apples, and persimmons like the one in my 10/21 photos
       if (lvl === 2 && kind === "brd" && h < 8 && inGarden(x, y)) orchard.push([x, y, g0, h, r * jw, i]);
-      trunks.push([x, y, g0, h, kind === "tall" ? Math.max(0.35, h * 0.032) : kind === "con" ? Math.max(0.18, h * 0.024) : Math.max(0.14, h * 0.02), kind]);
+      trunks.push([x, y, g0, h, kind === "tall" ? Math.max(0.35, h * 0.032) : kind === "con" ? Math.max(0.18, h * 0.024) : Math.max(0.14, h * 0.02), kind, TQ.clone()]); // leans with its crown
     });
     for (const m of [cards, core]) {
       m.instanceMatrix.needsUpdate = true;
@@ -780,14 +787,15 @@ function buildTrees(t, lvl) {
   }
   if (lvl === 2 && trunks.length) {
     const tm = new THREE.InstancedMesh(trunkGeo, FOL.bark, trunks.length);
-    trunks.forEach(([x, y, g0, h, rt, kind], k) => {
-      TM.compose(TP.set(x, g0 - 0.5, -y), TQ.identity(), TS.set(rt, h * (kind === "tall" ? 0.62 : kind === "con" ? 0.42 : 0.4), rt));
+    trunks.forEach(([x, y, g0, h, rt, kind, q], k) => {
+      TM.compose(TP.set(x, g0 - 0.5, -y), q, TS.set(rt, h * (kind === "tall" ? 0.62 : kind === "con" ? 0.42 : 0.4), rt));
       tm.setMatrixAt(k, TM);
       tm.setColorAt(k, kind === "brd" ? OAK_BARK : REDWOOD_BARK);
     });
     tm.instanceMatrix.needsUpdate = true;
     tm.instanceColor.needsUpdate = true;
     tm.castShadow = !PHONE;
+    tm.receiveShadow = !PHONE; // trunks stand in the canopy's shade
     tm.computeBoundingSphere();
     group.add(tm);
   }
@@ -1652,7 +1660,9 @@ setLoading("Adding the coast");
   // waves break where it is actually shallow (beaches, the reef off Lighthouse Point), deep water stays slate blue
   const depthTex = C.depth ? await new THREE.TextureLoader().loadAsync(DV("data/" + C.depth.file)).catch(() => null) : null;
   if (depthTex) { depthTex.colorSpace = THREE.NoColorSpace; depthTex.generateMipmaps = false; depthTex.minFilter = depthTex.magFilter = THREE.LinearFilter; }
-  const seaMat = landShader(new THREE.MeshStandardMaterial({ color: 0x143c4a, roughness: 0.09, metalness: 0, envMapIntensity: 0.6 }), "sea", 1);
+  const seaMat = landShader(new THREE.MeshStandardMaterial({ color: 0x30566c, roughness: 0.09, metalness: 0, envMapIntensity: 0.7 }), "sea", 1);
+  // its own env map, so envMapIntensity above applies (three r170 swaps in scene.environmentIntensity when envMap is null)
+  seaMat.envMap = scene.environment;
   {
     const base = seaMat.onBeforeCompile;
     seaMat.onBeforeCompile = (sh) => {
@@ -1681,6 +1691,14 @@ setLoading("Adding the coast");
           }`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
           roughnessFactor = mix(0.42, roughnessFactor, openW); // a river is murky and moving: no mirror`)
+        .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
+          material.specularColor = vec3(0.02); // water (IOR 1.33); MeshStandard's built-in F0 of 0.04 is glass`)
+        .replace("#include <lights_fragment_maps>", `#include <lights_fragment_maps>
+          // sky light reaches the water once, through the hemisphere light (as on the land), not again as blue IBL irradiance
+          iblIrradiance = vec3(0.0);
+          // the sky in the water, a little hazier than the clear sky above; grey in the beyond (sepia) stop
+          radiance = mix(vec3(dot(radiance, vec3(0.2126, 0.7152, 0.0722))), radiance, 0.75 * (1.0 - uBeyond));
+          radiance *= mix(0.3, 1.0, openW); // a narrow river mirrors its wooded banks, not open sky`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           {
             float dist = length(vWPos - cameraPosition);
@@ -1688,6 +1706,10 @@ setLoading("Adding the coast");
             // far swell keeps some slope, so the bay reflects the bluer sky above the horizon instead of a pale mirror
             vec2 g = waveGrad(vWPos.xz, uTime, mix(0.55, 1.0, fade)) * mix(0.18, 1.0, openW); // rivers and lagoons lie calm
             vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
+            // specular AA (Tokuyoshi & Kaplanyan 2019): fold sub-pixel wave-normal variance into GGX alpha^2 (three: alpha = roughness^2)
+            vec3 dnx = dFdx(wn), dny = dFdy(wn);
+            float kv = min(0.5 * (dot(dnx, dnx) + dot(dny, dny)), 0.18);
+            roughnessFactor = sqrt(sqrt(pow(roughnessFactor, 4.0) + kv));
             normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
           }`)
         .replace("#include <color_fragment>", `#include <color_fragment>
@@ -1708,7 +1730,7 @@ setLoading("Adding the coast");
           float dv = texture2D(uDepth, clamp(suv, 0.0, 1.0)).r;
           float depth = uHasDepth > 0.5 && inBox > 0.5 ? dv * dv * 60.0 : sd * 0.06;
           // water colour with depth: sand showing through the first metre or two, green-teal shelf, slate-blue deep bay
-          vec3 deepC = diffuseColor.rgb, shelfC = vec3(0.055, 0.17, 0.17), sandC = vec3(0.26, 0.31, 0.26);
+          vec3 deepC = diffuseColor.rgb, shelfC = vec3(0.065, 0.135, 0.155), sandC = vec3(0.26, 0.31, 0.26);
           vec3 wc = mix(shelfC, deepC, smoothstep(4.0, 26.0, depth));
           wc = mix(sandC, wc, smoothstep(0.4, 2.8, depth));
           diffuseColor.rgb = mix(diffuseColor.rgb, wc, inBox * openW);
@@ -1724,13 +1746,13 @@ setLoading("Adding the coast");
           foam = max(foam, (1.0 - smoothstep(3.0, 7.0, depth)) * smoothstep(0.62, 0.8, lace) * 0.25 * setN);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.93), foam * openW);
           // river and lagoon water: still, dark and green-brown with what it carries, no surf
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.075, 0.06), (1.0 - openW) * 0.85);`);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.085, 0.05), (1.0 - openW) * 0.85); // olive runoff`);
     };
     seaMat.customProgramCacheKey = () => "sea-waves";
   }
   const sea = new THREE.Mesh(new THREE.CircleGeometry(300000, 128), seaMat);
   sea.rotation.x = -Math.PI / 2;
-  sea.position.y = 0.6;
+  sea.position.y = SEA_Y;
   scene.add(sea);
 }
 
@@ -2002,12 +2024,12 @@ scene.add(buildingGroup);
 // keep the photo, and they take the 3D trees' shadows.
 {
   const KINDS = {
-    road: { w: 6.4, step: 3, lift: 0.18, col: 0x5b5a57 },
+    road: { w: 6.4, step: 3, lift: 0.18, col: 0x97948a },
     foot: { w: 1.9, step: 2, lift: 0.14, col: 0xb3aa9a },
-    track: { w: 3.2, step: 3, lift: 0.14, col: 0xb09a7b }, // pale, dry, packed farm dirt
+    track: { w: 3.2, step: 3, lift: 0.14, col: 0xb8a076 }, // pale, dry, packed farm dirt
   };
   for (const [kind, K] of Object.entries(KINDS)) {
-    const pos = [], rib = [], idx = [];
+    const pos = [], rib = [], idx = [], nrm = [], fol = [];
     for (const path of S.paths) {
       if (path.c !== kind || path.p.length < 2) continue;
       // resample the line every few metres so the ribbon follows the ground
@@ -2026,16 +2048,19 @@ scene.add(buildingGroup);
           const px = x - ty * s * K.w / 2, py = y + tx * s * K.w / 2;
           pos.push(px, groundY(px, py) + K.lift, -py);
           rib.push(s < 0 ? 0 : 1, along);
+          const nn = heightNormal(groundY, px, py); nrm.push(nn.x, nn.y, nn.z); // the ground's own light and relief
+          fol.push(inMain(px, py) ? Math.max(0, surfAt(px, py) - groundAt(px, py)) : 0, 0); // canopy over it, for the shade under trees
         }
-        if (i) { const a = base + (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+        if (i) { const a = base + (i - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } // facing up
       }
     }
     if (!pos.length) continue;
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("aRib", new THREE.Float32BufferAttribute(rib, 2));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
+    g.setAttribute("aFol", new THREE.Float32BufferAttribute(fol, 2));
     g.setIndex(idx);
-    g.computeVertexNormals();
     const m = landShader(lam({ color: K.col, transparent: true, depthWrite: false, side: THREE.DoubleSide }), "rib-" + kind, 0, 0);
     const b0 = m.onBeforeCompile;
     m.onBeforeCompile = (sh) => {
@@ -2055,14 +2080,15 @@ scene.add(buildingGroup);
           diffuseColor.rgb *= mix(1.0, 0.86, smoothstep(0.55, 0.75, vnoise(vec3(vWPos.xz * 0.12, 3.0))));
           diffuseColor.rgb *= 1.0 - 0.05 * (1.0 - smoothstep(0.0, 0.1, abs(abs(a - 0.5) - 0.24)));
           float cl = (1.0 - smoothstep(0.006, 0.014, abs(a - 0.5))) * step(fract(d / 9.0), 0.45);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.62, 0.2), cl * 0.9);` : kind === "foot" ? `
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66, 0.47, 0.09), cl * 0.9);` : kind === "foot" ? `
           // expansion joints across the walk
           diffuseColor.rgb *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.03, abs(fract(d / 1.6) - 0.5) - 0.47));` : `
           // two wheel ruts with grass between
           float rut = 1.0 - smoothstep(0.06, 0.16, abs(abs(a - 0.5) - 0.24));
-          diffuseColor.rgb = mix(diffuseColor.rgb * 0.92, vec3(0.42, 0.46, 0.28), (1.0 - rut) * smoothstep(0.08, 0.0, abs(a - 0.5)) * 0.25);`}
-          float edge = smoothstep(0.0, 0.07, a) * smoothstep(1.0, 0.93, a);
-          float near = 1.0 - smoothstep(140.0, 360.0, distance(cameraPosition, vWPos)); // farther out, the photo's own roads
+          diffuseColor.rgb = mix(diffuseColor.rgb * 0.92, vec3(0.42, 0.46, 0.28), (1.0 - rut) * (1.0 - smoothstep(0.0, 0.08, abs(a - 0.5))) * 0.25);`}
+          float edge = smoothstep(0.0, 0.07, a) * (1.0 - smoothstep(0.93, 1.0, a));
+          vec2 fxr = dFdx(vWPos.xz), fyr = dFdy(vWPos.xz);
+          float near = 1.0 - smoothstep(0.09, 0.15, min(length(fxr), length(fyr))); // once the 12.8 cm photo is sharper than a screen pixel, show the photo's own roads
           diffuseColor.a = edge * near;
         }
 `);
@@ -2364,7 +2390,7 @@ async function buildStructures() {
       // a column stands on the ground under the deck (or on the river bed, a little below the water)
       // footbridges stand on slim dark steel legs; road bridges on concrete piers; the rail trestle on close-set steel bents
       const steelLeg = b.k !== "road";
-      if (top - gy > 2.5) colM.push([x, y, (gy > 0.6 ? gy : -0.5) - 1.5, top, b.k === "rail" ? 0.5 : steelLeg ? 0.45 : Math.min(1.4, w * 0.12), steelLeg ? 1 : 0]);
+      if (top - gy > 2.5) colM.push([x, y, (gy > SEA_Y ? gy : SEA_Y - 1.1) - 1.5, top, b.k === "rail" ? 0.5 : steelLeg ? 0.45 : Math.min(1.4, w * 0.12), steelLeg ? 1 : 0]);
     }
   }
   const add = (arr, mat, cast = true) => {
