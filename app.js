@@ -55,7 +55,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261130a"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261130b"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
@@ -258,11 +258,13 @@ const FRAME_GLSL = `
           diffuseColor.rgb *= 1.0 + grain * 0.32 * near;
         }
       }
-      // cloud shadows: soft, slow, broken coastal cloud drifting in off the bay
+      // cloud shadows: soft, slow, broken coastal cloud drifting in off the bay (cloudSh stays at main scope: the sea dims its glitter under them)
+      float cloudSh = 0.0;
       {
         vec2 cp = vWPos.xz * 0.0011 + vec2(uTime * 0.0055, uTime * 0.002);
         float cl = vnoise(vec3(cp, 0.0)) * 0.65 + vnoise(vec3(cp * 3.1, 1.7)) * 0.35;
-        diffuseColor.rgb *= 1.0 - 0.14 * smoothstep(0.56, 0.78, cl) * (1.0 - uBeyond);
+        cloudSh = smoothstep(0.56, 0.78, cl) * (1.0 - uBeyond);
+        diffuseColor.rgb *= 1.0 - 0.14 * cloudSh;
       }
       // steep faces (tree crowns, quarry walls) can't show the photo, which was taken from above: shade them as foliage in shadow
       // contact shading where the ground meets building walls (baked from the footprints)
@@ -1943,7 +1945,7 @@ setLoading("Adding the coast");
     t.generateMipmaps = true; t.anisotropy = MAX_ANISO; t.needsUpdate = true; return t;
   }
   const chopTex = bakeChop(PHONE ? 32 : 48);
-  const seaMat = landShader(new THREE.MeshStandardMaterial({ color: 0x30566c, roughness: 0.09, metalness: 0, envMapIntensity: 0.7 }), "sea", 1);
+  const seaMat = landShader(new THREE.MeshStandardMaterial({ color: 0x30566c, roughness: 0.09, metalness: 0, envMapIntensity: 0.7, transparent: true }), "sea", 1);
   // its own env map, so envMapIntensity above applies (three r170 swaps in scene.environmentIntensity when envMap is null)
   seaMat.envMap = scene.environment;
   {
@@ -1955,9 +1957,10 @@ setLoading("Adding the coast");
       sh.uniforms.uDepth = { value: depthTex };
       sh.uniforms.uHasDepth = { value: depthTex ? 1 : 0 };
       sh.uniforms.uChop = { value: chopTex };
+      sh.uniforms.uKelp = { value: C.kelp && shoreTex ? 0.8 : 0 }; // November canopy is thinner than the summer flight's
       sh.fragmentShader = sh.fragmentShader
         .replace("uniform float uGreen;", `uniform float uGreen;
-          uniform sampler2D uShore; uniform vec4 uShoreBox; uniform sampler2D uDepth; uniform float uHasDepth; uniform sampler2D uChop;
+          uniform sampler2D uShore; uniform vec4 uShoreBox; uniform sampler2D uDepth; uniform float uHasDepth; uniform sampler2D uChop; uniform float uKelp;
           // one long swell train: slope along d, deep-water speed; fades out (into roughness) before crests get under ~3 px apart
           vec2 swellSlope(vec2 p, float t, vec2 d, float k, float ak, float fp, inout float lost) {
             float keep = 1.0 - smoothstep(0.12, 0.35, fp * k * 0.15915);
@@ -1972,7 +1975,11 @@ setLoading("Adding the coast");
           }`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
           roughnessFactor = mix(0.42, roughnessFactor, openW); // a river is murky and moving: no mirror
+          roughnessFactor *= 1.0 - 0.5 * slick;              // glassy slicks
+          roughnessFactor = mix(roughnessFactor, 0.34, kelp); // the kelp canopy is matte
           roughnessFactor = mix(roughnessFactor, 0.85, clamp(foam * openW * 1.5, 0.0, 1.0)); // foam is matte: no sky mirror, no glints`)
+        .replace("#include <lights_fragment_begin>", THREE.ShaderChunk.lights_fragment_begin.replaceAll("directLight.visible && receiveShadow )", "directLight.visible && receiveShadow && seaShade )"))
+        .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n          reflectedLight.directSpecular *= 1.0 - 0.85 * cloudSh; // a cloud shadow switches the glitter off")
         .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
           material.specularColor = vec3(0.02); // water (IOR 1.33); MeshStandard's built-in F0 of 0.04 is glass`)
         .replace("#include <lights_fragment_maps>", `#include <lights_fragment_maps>
@@ -1999,20 +2006,23 @@ setLoading("Adding the coast");
                        + 0.8 * vec2(0.6428 * c3.x - 0.7660 * c3.y, 0.7660 * c3.x + 0.6428 * c3.y);
             float calm = mix(0.18, 1.0, openW); // rivers and lagoons lie calm
             g *= calm;
+            float damp = (1.0 - 0.7 * slick) * (1.0 - 0.6 * kelp); // surface films and the kelp canopy flatten the ripples
+            g *= damp;
             vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
             normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
             // what the pixel can't resolve (swell, chop and normal change across it) becomes roughness: specular AA
             vec3 ndx = dFdx(wn), ndy = dFdy(wn);
             float a2 = roughnessFactor * roughnessFactor;
-            a2 = a2 * a2 + (lost + c1.z + 0.49 * c2.z + 0.64 * c3.z) * calm * calm + min(0.5 * (dot(ndx, ndx) + dot(ndy, ndy)), 0.18);
-            roughnessFactor = max(sqrt(sqrt(a2)), mix(0.12, 0.35, smoothstep(150.0, 6000.0, dist)));
+            a2 = a2 * a2 + (lost + c1.z + 0.49 * c2.z + 0.64 * c3.z) * calm * calm * damp * damp + min(0.5 * (dot(ndx, ndx) + dot(ndy, ndy)), 0.18);
+            roughnessFactor = max(sqrt(sqrt(a2)), mix(0.12, 0.35, smoothstep(150.0, 6000.0, dist)) * (1.0 - 0.5 * slick));
           }`)
         .replace("#include <color_fragment>", `#include <color_fragment>
           // distance to the shore: shallow water goes turquoise, and surf rolls in toward the beach
           vec2 suv = vec2((vWPos.x - uShoreBox.x) / (uShoreBox.y - uShoreBox.x), (-vWPos.z - uShoreBox.z) / (uShoreBox.w - uShoreBox.z));
           float inBox = step(0.0, suv.x) * step(suv.x, 1.0) * step(0.0, suv.y) * step(suv.y, 1.0);
-          vec2 shoreS = texture2D(uShore, clamp(suv, 0.0, 1.0)).rg;
+          vec3 shoreS = texture2D(uShore, clamp(suv, 0.0, 1.0)).rgb; // R distance to land, G swell exposure, B kelp
           float sd = mix(600.0, shoreS.r * 600.0, inBox);
+          bool seaShade = inBox < 0.5 || sd > 0.5; // only water takes the sun's shadow map (wharf, bridges)
           float expo = shoreS.g * inBox; // open to the swell: ~1 off the points, ~0 in the coves (tools/shore_expo.py)
           float sdW = fwidth(sd);        // metres per pixel across the shore (main scope: derivatives need every pixel)
           // open sea or a river? Look about 120 m around: a river or lagoon is narrow, so the water never gets far from a bank
@@ -2023,6 +2033,12 @@ setLoading("Adding the coast");
                           max(max(texture2D(uShore, cs + o3).r, texture2D(uShore, cs - o3).r), max(texture2D(uShore, cs + o4).r, texture2D(uShore, cs - o4).r)));
             openW = mix(1.0, smoothstep(0.07, 0.25, m), inBox);
           }
+          // wind slicks: long glassy bands lying along the NW wind (surface films damp the ripples); they meander and change slowly
+          vec2 xzw = vec2(vWPos.x + vWPos.z, vWPos.z - vWPos.x) * 0.70711; // x: along the wind (NW to SE), y: across it
+          ${PHONE ? "" : "xzw.y += 450.0 * vnoise(vec3(xzw * vec2(0.00025, 0.0012), 2.3));"}
+          float slick = smoothstep(0.58, 0.72, vnoise(vec3(xzw * vec2(0.0004, 0.003), uTime * 0.004))) * openW;
+          // broad patches in the water's own colour: upwelling, plankton, the river plume
+          diffuseColor.rgb *= mix(0.9, 1.1, vnoise(vec3(vWPos.xz * 0.00025, 3.7)));
           // depth in metres from the sea-floor model (sqrt-encoded 0..60 m); without it, fall back to distance from shore
           float dv = texture2D(uDepth, clamp(suv, 0.0, 1.0)).r;
           float depth = uHasDepth > 0.5 && inBox > 0.5 ? dv * dv * 60.0 : sd * 0.06;
@@ -2031,6 +2047,13 @@ setLoading("Adding the coast");
           vec3 wc = mix(shelfC, deepC, smoothstep(4.0, 26.0, depth));
           wc = mix(sandC, wc, smoothstep(0.4, 2.8, depth));
           diffuseColor.rgb = mix(diffuseColor.rgb, wc, inBox * openW);
+          // kelp canopy (tools/kelp_mask.py, from the County photo): dark, matte, broken-edged beds off the rocky points
+          float kelp = 0.0;
+          if (uKelp > 0.0 && inBox > 0.5 && shoreS.b > 0.004) {
+            float kn = vnoise(vec3(vWPos.xz * 0.11, 3.1)) * 0.6 + vnoise(vec3(vWPos.xz * 0.37, 7.7)) * 0.4;
+            kelp = smoothstep(0.25, 0.65, shoreS.b + (kn - 0.5) * 0.45) * uKelp * openW;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.024, 0.027, 0.014), kelp);
+          }
           // surf: waves break where the real bottom is shallow for the local swell (deeper off exposed points), in sets,
           // as broken bores moving IN toward the shore, with water churned white against exposed rock
           float foam = 0.0;
@@ -2052,11 +2075,28 @@ setLoading("Adding the coast");
             foam = max(smoothstep(1.0 - cover, 1.1 - cover, tex), churn * 0.3 * smoothstep(0.3, 0.7, tex));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.2, 0.19), zone * expo * 0.3 * openW); // milky aerated water at exposed breaks
           }
+          foam *= 1.0 - 0.7 * kelp;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.93), foam * openW);
           // river and lagoon water: still, dark and green-brown with what it carries, no surf
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.085, 0.05), (1.0 - openW) * 0.85); // olive runoff`);
     };
-    seaMat.customProgramCacheKey = () => "sea-waves";
+    const b1 = seaMat.onBeforeCompile;
+    seaMat.onBeforeCompile = (sh) => { b1(sh); sh.fragmentShader = sh.fragmentShader.replace("#include <opaque_fragment>", `#include <opaque_fragment>
+      // rivers, lagoons and the harbour: the County photo of the real water shows through; the surface only adds the sky
+      // it reflects at this angle (Fresnel), moved by the calm ripples
+      {
+        float nw = 1.0 - smoothstep(0.2, 0.6, openW);
+        if (nw > 0.001) {
+          float Fw = 0.02 + 0.98 * pow(1.0 - saturate(dot(normal, geometryViewDir)), 5.0);
+          #ifdef USE_ENVMAP
+            vec3 skyW = getIBLRadiance(geometryViewDir, normal, 0.12);
+          #else
+            vec3 skyW = vec3(0.35, 0.45, 0.6);
+          #endif
+          gl_FragColor = mix(gl_FragColor, vec4(skyW, Fw * (1.0 - uBeyond) * (1.0 - k)), nw);
+        }
+      }`); };
+    seaMat.customProgramCacheKey = () => "sea-waves-sh";
   }
   // The sea goes only where it can show. Under dry land it ran its whole wave shader for nothing.
   function seaGeometry() {
@@ -2118,6 +2158,7 @@ setLoading("Adding the coast");
   const sea = new THREE.Mesh(seaGeo || new THREE.CircleGeometry(300000, 128).rotateX(-Math.PI / 2), seaMat);
   sea.name = "sea"; sea.userData.cells = !!seaGeo;
   sea.position.y = SEA_Y; // no rotation: the geometry is built lying flat
+  sea.receiveShadow = !PHONE; // the wharf and bridges shade the water (the shader gates it to water pixels)
   scene.add(sea);
 }
 
@@ -2712,12 +2753,18 @@ async function buildStructures() {
       {
         float bl = vnoise(vWPos * 0.55) * 0.55 + vnoise(vWPos * 1.7) * 0.3 + vnoise(vWPos * 5.0) * 0.15;
         diffuseColor.rgb *= mix(0.45, 1.25, smoothstep(0.25, 0.75, bl));
+        // wet, weedy band just above the waterline
+        float wet = 1.0 - smoothstep(${(SEA_Y + 0.15).toFixed(2)}, ${(SEA_Y + 1.3).toFixed(2)}, vWPos.y);
+        diffuseColor.rgb *= mix(1.0, 0.55, wet);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.86, 0.62), (1.0 - smoothstep(${SEA_Y.toFixed(2)}, ${(SEA_Y + 0.55).toFixed(2)}, vWPos.y)) * 0.7);
       }`); };
-    rock.customProgramCacheKey = () => "jettyRock-boulders";
+    rock.customProgramCacheKey = () => "jettyRock-boulders-wet";
   }
   const concrete = landShader(lam({ color: 0xb4afa6 }), "bridgeConcrete", 1);
   const asphalt = landShader(lam({ color: 0x55534f }), "bridgeAsphalt", 1);
   const steel = landShader(lam({ color: 0x5a5148 }), "bridgeRail", 1);
+  // one-sided decks face up; the default shadow pass draws back faces only, which would leave them out of the shadow map
+  for (const m of [wood, asphalt, concrete]) m.shadowSide = THREE.DoubleSide;
   const deckP = [], sideP = [], pileM = [], rockP = [], conP = [], asphP = [], railP = [], colM = [];
   const quad = (arr, a, b, c, d) => arr.push(...a, ...b, ...c, ...a, ...c, ...d);
   // a box between two points on the ground plane, width w, from y0 to y1 (both may vary along it)
@@ -2739,7 +2786,9 @@ async function buildStructures() {
     const pts = ring || line;
     let land = -Infinity;
     for (const [x, y] of pts) { const g0 = gAt(x, y); if (g0 > 0.9) land = Math.max(land, g0); }
-    const deck = p.wharf ? wharfDeck : land > 2 ? land : 1.1; // the street it leaves from, or a floating dock
+    let water = Infinity;
+    for (const [x, y] of pts) water = Math.min(water, gAt(x, y));
+    const deck = p.wharf ? wharfDeck : land > 2 ? land : Math.max(water, SEA_Y) + 0.45; // the street it leaves from, or a dock floating on the water
     if (line) STRUCT.piers.push({ line, w: p.w || 4, deck });
     if (ring) {
       // clockwise in map x/y, so the fascia quads face outward
