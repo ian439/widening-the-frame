@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=12";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=13";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -3320,7 +3320,8 @@ STOPS.forEach((s, k) => {
   if (s.media) html += mediaHTML(s.media);
   if (s.captions) html += lensHTML(s.captions);
   if (s.placeholder) html += `<div class="placeholder"><div>${esc(s.placeholder)}<small>Coming in the final version</small></div></div>`;
-  html += `<div class="body">${s.body.map((p) => `<p>${esc(fill(p))}</p>`).join("")}</div>`;
+  // a string is a line of text; a list is bullet points
+  html += `<div class="body">${s.body.map((p) => (Array.isArray(p) ? `<ul class="pts">${p.map((q) => `<li>${esc(fill(q))}</li>`).join("")}</ul>` : `<p>${esc(fill(p))}</p>`)).join("")}</div>`;
   if (s.readings) html += `<ul class="readings">${s.readings.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   if (s.note) html += `<p class="stop-note">${esc(s.note)}</p>`;
   if (s.intro) {
@@ -3373,7 +3374,7 @@ function baseDwell(k) {
   const s = STOPS[k];
   if (s.intro) return 5000;
   if (s.route) return 22000;
-  const words = s.body.join(" ").length + (s.captions ? s.captions.then.length + s.captions.now.length : 0);
+  const words = s.body.flat().join(" ").length + (s.captions ? s.captions.then.length + s.captions.now.length : 0);
   return Math.min(30000, 9000 + (s.media ? s.media.length * 4200 : 0) + words * 16);
 }
 let presentScale = 0;

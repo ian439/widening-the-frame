@@ -56,6 +56,8 @@ svg { display: block; }
 .body { display: grid; gap: 12px; }
 .body p { margin: 0; color: var(--ink-2); font-size: 16px; line-height: 1.65; text-wrap: pretty; }
 .body p:first-child { color: var(--ink); }
+.body .pts { margin: 0; padding: 0 0 0 18px; display: grid; gap: 6px; color: var(--ink-2); font-size: 16px; line-height: 1.5; }
+.body .pts li::marker { color: var(--gold, #d9a441); }
 .readings { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .readings li { font: 500 12px/1 var(--sans); padding: 7px 10px; border-radius: 999px; background: var(--soil-3); color: var(--ink-2); border: 1px solid var(--line); }
 .readings li::before { content: "Reading · "; color: var(--ink-3); }
@@ -187,7 +189,7 @@ svg { display: block; }
   .stop { padding: 18px 16px 24px; gap: 14px; }
   .stop h1, .stop h2 { font-size: 27px; }
   .stop.is-intro h1 { font-size: 34px; }
-  .body p { font-size: 15.5px; }
+  .body p, .body .pts { font-size: 15.5px; }
   .story-nav { padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); gap: 6px; }
   .nav-btn.next { padding: 0 12px 0 16px; }
   .dots { gap: 0; }
@@ -273,7 +275,7 @@ button, a, .stage { touch-action: manipulation; }
 
 /* ?present: projector-friendly. Bigger type, a wider story column, no extra chrome, the cursor hides when still. */
 .present { --panel-w: clamp(440px, 34vw, 600px); }
-.present .body p { font-size: 19px; }
+.present .body p, .present .body .pts { font-size: 19px; }
 .present .stop h2 { font-size: 38px; }
 .present .lens-cap[data-m="then"] p { font-size: 17px; }
 .present .lens-cap[data-m="now"] p { font-size: 21px; }
