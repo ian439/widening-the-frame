@@ -157,12 +157,16 @@ function makeSky() {
   return sky;
 }
 const skyMesh = makeSky(); skyMesh.renderOrder = 10; scene.add(skyMesh); // after every opaque thing: hidden sky is skipped
+let SKY_CUBE; // the raw (linear, un-tonemapped) sky, rendered once: the haze takes its colour from the sky at the horizon
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   envScene.add(makeSky());
   scene.environment = pmrem.fromScene(envScene, 0, 1, 500000).texture;
   scene.environmentIntensity = 0.55;
+  const skyRT = new THREE.WebGLCubeRenderTarget(32, { type: THREE.HalfFloatType });
+  new THREE.CubeCamera(1, 1e6, skyRT).update(renderer, envScene);
+  SKY_CUBE = skyRT.texture;
 }
 // Light is calibrated for Lambert surfaces (both terms divide by pi): flat sunlit ground = (sun*sin(el) + sky) / pi ~ 1.0,
 // so the aerial photo shows its own colours in the sun, and shade (sky only) sits near half.
@@ -191,6 +195,8 @@ const U = {
   uGreen: { value: 1 },
   uSunDir: { value: new THREE.Vector3() },
   uSunHaze: { value: new THREE.Color(0xf3dcc0) },
+  uSkyCube: { value: SKY_CUBE },
+  uHazeWarm: { value: new THREE.Color(0xc9b49a) }, // the beyond stop's warm haze
   uAO: { value: null },
   uAOBox: { value: new THREE.Vector4(E.xmin, E.xmax, E.ymin, E.ymax) },
   // the County photo is white-balanced warm: a luminance-neutral cool correction for anything coloured from it
@@ -217,7 +223,13 @@ float vnoise(vec3 x) {
   vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(hash3(i), hash3(i + vec3(1,0,0)), f.x), mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
              mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x), mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float vnoise2(vec2 x) {
+  vec2 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  vec3 I = vec3(i, 0.0);
+  return mix(mix(hash3(I), hash3(I + vec3(1,0,0)), f.x), mix(hash3(I + vec3(0,1,0)), hash3(I + vec3(1,1,0)), f.x), f.y);
 }`;
+const CLOUD_Y = 1700; // the cloud deck (clouds mesh); its shadows are cast from here
 const FRAME_GLSL = `
       // crops in the photo become bare tilled soil once the 3D plants are standing on it
       if (uCropShow > 0.001 && uIsBuilding < 0.5) {
@@ -258,13 +270,20 @@ const FRAME_GLSL = `
           diffuseColor.rgb *= 1.0 + grain * 0.32 * near;
         }
       }
-      // cloud shadows: soft, slow, broken coastal cloud drifting in off the bay (cloudSh stays at main scope: the sea dims its glitter under them)
+      // cloud shadows: follow the sun ray up to the cloud deck (clouds mesh, y = ${CLOUD_Y}) and read the same cloud field
+      // (scale and drift mirror cloudMat). They go when the clouds go (camera above 900-1550 m), in the beyond stop, and
+      // while a story frame is up. Applied to the sun only (landShader, lights_fragment_end).
       float cloudSh = 0.0;
       {
-        vec2 cp = vWPos.xz * 0.0011 + vec2(uTime * 0.0055, uTime * 0.002);
-        float cl = vnoise(vec3(cp, 0.0)) * 0.65 + vnoise(vec3(cp * 3.1, 1.7)) * 0.35;
-        cloudSh = smoothstep(0.56, 0.78, cl) * (1.0 - uBeyond);
-        diffuseColor.rgb *= 1.0 - 0.14 * cloudSh;
+        float cfade = (1.0 - smoothstep(900.0, 1550.0, cameraPosition.y)) * (1.0 - uBeyond) * (1.0 - uFocusAmt);
+        if (cfade > 0.001) {
+          vec2 cpos = vWPos.xz + uSunDir.xz / max(uSunDir.y, 0.2) * (${CLOUD_Y.toFixed(1)} - vWPos.y);
+          vec2 cp = cpos * 0.00022 + vec2(uTime * 0.0015, uTime * 0.0006);
+          float cn = 0.5 * vnoise2(cp); cp *= 2.03;
+          cn += 0.25 * vnoise2(cp); cp *= 2.03;
+          cn += 0.125 * vnoise2(cp);
+          cloudSh = smoothstep(0.55, 0.66, cn + 0.047) * cfade; // +0.047: the mean of the 2 finer octaves the sky adds
+        }
       }
       // steep faces (tree crowns, quarry walls) can't show the photo, which was taken from above: shade them as foliage in shadow
       // contact shading where the ground meets building walls (baked from the footprints)
@@ -311,24 +330,30 @@ const FRAME_GLSL = `
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.86, 0.62) * 1.1, edge * mix(0.42, 0.9, corner));
       vec3 duo = mix(vec3(0.16, 0.10, 0.06), vec3(0.96, 0.80, 0.56), smoothstep(0.02, 0.62, lum));
       diffuseColor.rgb = mix(diffuseColor.rgb, duo, uBeyond * 0.8);`;
-// aerial perspective: haze warms toward the sun, cools away from it, and is thicker in the low air
+// aerial perspective: a marine layer thickest in the low air (exponential, real-metre scale height), mixed in display-linear
+// light after tone mapping, coloured by the sky just above the horizon at that azimuth, so far land and sea meet the
+// sky without a seam. ?haze= in 1e-5 per metre (0 = off).
+const HZ_B0 = (() => { const q = parseFloat(new URLSearchParams(location.search).get("haze")); return q >= 0 ? q * 1e-5 : 5e-5; })();
+const HZ_HS = 700; // marine-layer scale height, real metres
 const HAZE_GLSL = `
-#ifdef USE_FOG
   {
-    vec3 vdir = normalize(vWPos - cameraPosition);
-    float sunA = pow(max(dot(vdir, uSunDir), 0.0), 6.0);
-    vec3 fcol = mix(fogColor, uSunHaze, sunA * 0.75);
-    fcol = mix(fcol, fcol * vec3(0.9, 0.96, 1.07), (1.0 - sunA) * 0.45);
-    float fd = length(vWPos - cameraPosition);
-    #ifdef FOG_EXP2
-      float ff = 1.0 - exp(-fogDensity * fogDensity * fd * fd);
-    #else
-      float ff = smoothstep(fogNear, fogFar, fd);
-    #endif
-    ff *= mix(1.2, 0.75, smoothstep(0.0, 900.0, vWPos.y));
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, fcol, clamp(ff, 0.0, 1.0));
-  }
-#endif`;
+    vec3 hr = vWPos - cameraPosition;
+    float fd = length(hr);
+    vec3 vdir = hr / max(fd, 1e-3);
+    float h0 = max(cameraPosition.y, 0.0) * ${(1 / EXAG).toFixed(5)}, h1 = max(vWPos.y, 0.0) * ${(1 / EXAG).toFixed(5)}, dh = h1 - h0;
+    float e0 = exp(-h0 / ${HZ_HS.toFixed(1)});
+    float dens = abs(dh) > 0.5 ? ${HZ_HS.toFixed(1)} * (e0 - exp(-h1 / ${HZ_HS.toFixed(1)})) / dh : e0;
+    float ff = 1.0 - exp(-${HZ_B0.toExponential(3)} * fd * dens);
+    // in-scatter colour: the sky just above the horizon at this azimuth (never the zenith or the sun: no blob under a top-down camera)
+    vec2 hz = vdir.xz; float hl = length(hz); hz = hl > 1e-4 ? hz / hl : vec2(1.0, 0.0);
+    vec3 sk = min(textureCube(uSkyCube, normalize(vec3(hz.x, max(vdir.y, 0.0) + 0.05, hz.y))).rgb, vec3(4.0));
+    // the same ACES fit three applies to the Sky mesh (exposure ${renderer.toneMappingExposure})
+    sk *= ${(renderer.toneMappingExposure / 0.6).toFixed(5)};
+    sk = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * sk;
+    sk = (sk * (sk + 0.0245786) - 0.000090537) / (sk * (0.983729 * sk + 0.4329510) + 0.238081);
+    sk = clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * sk, 0.0, 1.0);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(sk, uHazeWarm, uBeyond), ff);
+  }`;
 // opts.leak: share of the sun that gets through a 3D shadow (the photo already holds the real shadows, sun matched to it)
 // opts.photo: 1 = colour comes from the County photo, so it takes the white-balance fix (uWB)
 function landShader(mat, key, isBuilding = 0, grade = isBuilding ? 0 : 1, opts = {}) {
@@ -341,9 +366,11 @@ function landShader(mat, key, isBuilding = 0, grade = isBuilding ? 0 : 1, opts =
       .replace("#include <fog_vertex>", "#include <fog_vertex>\n#ifdef USE_INSTANCING\nvWPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif");
     sh.uniforms.uGround = mat.userData.uGround || { value: 0 };
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nvarying vec2 vFol;\n${NOISE_GLSL}\nuniform float uGround;\nuniform vec3 uFocus;\nuniform float uFocusAmt;\nuniform float uFrameRot;\nuniform float uBeyond;\nuniform float uTime;\nuniform float uGreen;\nuniform vec3 uSunDir;\nuniform vec3 uSunHaze;\nuniform sampler2D uAO;\nuniform vec4 uAOBox;\nuniform sampler2D uCropA;\nuniform vec4 uCropBoxA;\nuniform sampler2D uCropB;\nuniform vec4 uCropBoxB;\nuniform float uCropShow;\nuniform vec3 uWB;\nconst float uIsBuilding = ${isBuilding.toFixed(1)};\nconst float uGrade = ${grade.toFixed(1)};\nconst float uPhoto = ${photo.toFixed(1)};`)
+      .replace("#include <common>", `#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nvarying vec2 vFol;\n${NOISE_GLSL}\nuniform float uGround;\nuniform vec3 uFocus;\nuniform float uFocusAmt;\nuniform float uFrameRot;\nuniform float uBeyond;\nuniform float uTime;\nuniform float uGreen;\nuniform vec3 uSunDir;\nuniform vec3 uSunHaze;\nuniform sampler2D uAO;\nuniform vec4 uAOBox;\nuniform sampler2D uCropA;\nuniform vec4 uCropBoxA;\nuniform sampler2D uCropB;\nuniform vec4 uCropBoxB;\nuniform float uCropShow;\nuniform vec3 uWB;\nuniform samplerCube uSkyCube;\nuniform vec3 uHazeWarm;\nconst float uIsBuilding = ${isBuilding.toFixed(1)};\nconst float uGrade = ${grade.toFixed(1)};\nconst float uPhoto = ${photo.toFixed(1)};`)
       .replace("#include <color_fragment>", "#include <color_fragment>\n" + FRAME_GLSL)
-      .replace("#include <fog_fragment>", HAZE_GLSL);
+      .replace("#include <tonemapping_fragment>", "#include <tonemapping_fragment>\n" + HAZE_GLSL).replace("#include <fog_fragment>", "")
+      // cloud shadows take 70% of the sun (and its glitter on the sea), none of the sky
+      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directDiffuse *= 1.0 - 0.7 * cloudSh;\nreflectedLight.directSpecular *= 1.0 - 0.7 * cloudSh;");
     if (leak > 0) {
       // the photo already holds these same shadows: let some sun through 3D shadows here so they don't double up
       const chunk = THREE.ShaderChunk.lights_fragment_begin, hook = "? getShadow( directionalShadowMap";
@@ -1979,7 +2006,6 @@ setLoading("Adding the coast");
           roughnessFactor = mix(roughnessFactor, 0.34, kelp); // the kelp canopy is matte
           roughnessFactor = mix(roughnessFactor, 0.85, clamp(foam * openW * 1.5, 0.0, 1.0)); // foam is matte: no sky mirror, no glints`)
         .replace("#include <lights_fragment_begin>", THREE.ShaderChunk.lights_fragment_begin.replaceAll("directLight.visible && receiveShadow )", "directLight.visible && receiveShadow && seaShade )"))
-        .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n          reflectedLight.directSpecular *= 1.0 - 0.85 * cloudSh; // a cloud shadow switches the glitter off")
         .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
           material.specularColor = vec3(0.02); // water (IOR 1.33); MeshStandard's built-in F0 of 0.04 is glass`)
         .replace("#include <lights_fragment_maps>", `#include <lights_fragment_maps>
@@ -3181,7 +3207,7 @@ const cloudMat = new THREE.ShaderMaterial({
 });
 const clouds = new THREE.Mesh(new THREE.PlaneGeometry(160000, 160000, 1, 1), cloudMat);
 clouds.rotation.x = -Math.PI / 2;
-clouds.position.y = 1700;
+clouds.position.y = CLOUD_Y;
 clouds.renderOrder = 1;
 scene.add(clouds);
 
