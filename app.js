@@ -55,7 +55,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261130e"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261130f"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
@@ -1744,6 +1744,7 @@ function updateCrops(dt) {
 // A node hands over to its four children only once they have all loaded, so the ground never shows a hole, and
 // skirts hang under every node's edges so neighbours at different levels never show a crack.
 const QT = {
+  l1Texel: (C.xmax - C.xmin) / 2 / 4096,
   roots: [], group: new THREE.Group(), has: {}, idx: null, l1: null, n1: 2, inset: 60,
   seg: PHONE ? 16 : 24, budget: PHONE ? 40 : 170, maxL: PHONE ? 6 : 7,
   loaded: 0, busy: 0, max: 6, queue: [], uploads: [], stamp: 0, drawn: [],
@@ -1945,7 +1946,7 @@ function qtSelect(k) {
     // nearest distance from the camera to this node's square (with its height)
     const dx = Math.max(n.x0 - cam.x, 0, cam.x - (n.x0 + n.size)), dz = Math.max(-n.y1 - cam.z, 0, cam.z - (-n.y1 + n.size));
     const d = Math.max(1, Math.hypot(dx, dz, cam.y - n.center.y));
-    const texel = n.L >= 5 ? n.size / 512 : (C.xmax - C.xmin) / 2 / 4096;
+    const texel = n.L >= 5 ? n.size / 512 : QT.l1Texel;
     const px = (texel * k) / d;                     // how big one texel of this node's photo is on screen
     const geo = ((n.size / QT.seg) * k) / d;        // how big one of its mesh cells is on screen
     n.prio = px;
@@ -1982,8 +1983,12 @@ setLoading("Adding the coast");
   // the 16 km ring in 2 x 2 pieces, each with its own County 2025 photo (~2 m per pixel)
   const n = C.tgrid || 1, cw = (C.xmax - C.xmin) / n, chh = (C.ymax - C.ymin) / n, seg = PHONE ? 110 : 220;
   const inset = 60;
+  // phones take 2048 px copies of the ring photos (a quarter of the memory); the quadtree's sharper tiles take over sooner
+  const ringURL = (k, tpl) => DV("data/" + tpl.replace("{r}", Math.floor(k / n)).replace("{c}", k % n));
   const ctxMaps = await Promise.all([...Array(n * n)].map((_, k) => C.tiles
-    ? loadBitmapTex(DV("data/" + C.tiles.replace("{r}", Math.floor(k / n)).replace("{c}", k % n))).catch(() => null)
+    ? (PHONE
+        ? loadBitmapTex(ringURL(k, C.tiles.replace(".webp", "_2k.webp"))).catch(() => loadBitmapTex(ringURL(k, C.tiles)))
+        : loadBitmapTex(ringURL(k, C.tiles))).catch(() => null)
     : Promise.resolve(null)));
   if (ctxMaps.some((m) => !m)) {
     ctxTex = await new THREE.TextureLoader().loadAsync(DV("data/" + C.image));
@@ -1999,6 +2004,7 @@ setLoading("Adding the coast");
     map.offset.set(i / n, 1 - (j + 1) / n);
     ctxMaps[j * n + i] = map;
   }
+  QT.l1Texel = Math.max(...ctxMaps.map((m) => (C.xmax - C.xmin) / n / (m.image.width * m.repeat.x))); // metres per ring-photo pixel
   QT.l1 = ctxMaps; QT.n1 = n; QT.inset = inset;
   // FARPIX reads these bitmaps: keep it ABOVE the close below. Row 0 is the SOUTH edge (decoded with flipY)
   FARPIX.pix = ctxMaps.map((m) => {
