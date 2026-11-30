@@ -579,7 +579,7 @@ function cardBuilder() {
 const nrm = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; };
 // redwood / Douglas fir: drooping branch sprays in whorls, narrowing to a spire
 // irr (0..1) makes a real-looking individual: uneven whorls, missing branches, a crown heavier on one side
-function coniferCards(tiers, per, base = 0.15, span = 0.8, width = 1, irr = 0, leader = true) {
+function coniferCards(tiers, per, base = 0.15, span = 0.8, width = 1, irr = 0, leader = true, asp = 6) {
   const B = cardBuilder();
   const leanA = rnd() * Math.PI * 2, leanK = irr * 0.38;
   for (let i = 0; i < tiers; i++) {
@@ -590,9 +590,10 @@ function coniferCards(tiers, per, base = 0.15, span = 0.8, width = 1, irr = 0, l
       if (irr && rnd() < 0.16 * irr) continue;
       const ang = (k / per + i * 0.37 + rnd() * 0.18) * Math.PI * 2;
       const R = Rt * (1 + leanK * Math.cos(ang - leanA)) * (1 - irr * 0.3 + rnd() * irr * 0.6);
-      const L = Math.max(0.07, R), droop = 0.05 + 0.24 * R;
+      // droop as a real angle after the (r, h, r) scale: tan 0.7 (35 deg) on the lowest whorl easing to tan 0.2 (11 deg) at the top
+      const L = Math.max(0.07, R), droop = (0.7 - 0.5 * f) * (0.8 + 0.4 * rnd()) * L / asp;
       const dx = Math.cos(ang), dz = Math.sin(ang), px = -dz, pz = dx;
-      const wB = 0.05, wT = Math.max(0.1, 0.62 * L), yb = y + 0.02, yt = y - droop, tilt = (rnd() - 0.5) * 0.12;
+      const wB = 0.05, wT = Math.max(0.1, 0.62 * L), yb = y + 0.01 / asp, yt = y - droop, tilt = (rnd() - 0.5) * 1.1 * wT / asp; // card roll up to +-29 deg
       const n = nrm(dx * 0.7, 0.72, dz * 0.7);
       B.quad([px * wB, yb, pz * wB], [-px * wB, yb, -pz * wB],
              [dx * L - px * wT, yt - tilt, dz * L - pz * wT], [dx * L + px * wT, yt + tilt, dz * L + pz * wT],
@@ -635,7 +636,7 @@ function broadleafCards(blobs, per) {
       const p = [c[0] + dx * s * 0.9, c[1] + dy * s * 0.62 * 0.9, c[2] + dz * s * 0.9];
       const q = s * (0.5 + rnd() * 0.2);
       let ux = -dz, uz = dx; const ul = Math.hypot(ux, uz) || 1; ux /= ul; uz /= ul;
-      const vx = dy * uz, vy = dz * ux - dx * uz, vz = -dy * ux;
+      const vx = dy * uz, vy = (dz * ux - dx * uz) * 0.55, vz = -dy * ux;
       const n = nrm(dx, dy + 0.35, dz);
       B.quad([p[0] - ux * q - vx * q, p[1] - vy * q, p[2] - uz * q - vz * q], [p[0] + ux * q - vx * q, p[1] - vy * q, p[2] + uz * q - vz * q],
              [p[0] + ux * q + vx * q, p[1] + vy * q, p[2] + uz * q + vz * q], [p[0] - ux * q + vx * q, p[1] + vy * q, p[2] - uz * q + vz * q],
@@ -672,15 +673,37 @@ const trunkGeo = (() => {
 // close up, every tree is one of several individuals (no two neighbours share a silhouette); far off, one shape each
 const NV = PHONE ? 2 : 4;
 const variants = (n, make) => Array.from({ length: n }, (_, v) => { seed = 101 + v * 977; return make(v); });
+// conifer crowns measured in the photo run narrow (real redwoods and firs are cones 6-10 m across): a floor by height
+const crownR = (h, r, kind) => (kind === 0 ? Math.max(r, 0.12 * h + 1.4) : r);
+// median height / crown radius per conifer kind: cards are built in (radius, height, radius) units, so a vertical offset
+// per unit of reach is divided by this to come out as a real angle after each tree's scale
+const CON_ASP = (() => {
+  const a = { con: [], tall: [] };
+  for (let i = 0; i < TR.count; i++) { // TR.count: the PNG has padding records
+    const o = i * 12;
+    if (treeBytes[o + 7] !== 0) continue;
+    const h = ((treeBytes[o + 4] << 8) | treeBytes[o + 5]) / 100;
+    (h >= 24 ? a.tall : a.con).push(h / Math.max(0.5, crownR(h, treeBytes[o + 6] / 10, 0)));
+  }
+  const med = (v) => (v.length ? v.sort((p, q) => p - q)[v.length >> 1] : 6);
+  return { con: med(a.con), tall: med(a.tall) };
+})();
 const TREE_GEO = {
-  con: [null, [{ cards: coniferCards(PHONE ? 5 : 6, 3), core: coniferCore(5) }],
-        variants(NV, (v) => ({ cards: coniferCards(PHONE ? 9 : 13, PHONE ? 5 : 7, 0.15, 0.8, 1, 0.35 + v * 0.18), core: coniferCore(7) }))],
+  con: [null, [{ cards: coniferCards(5, 3, 0.15, 0.8, 1, 0, true, CON_ASP.con * 0.5), core: coniferCore(5) }],
+        variants(NV, (v) => ({ cards: coniferCards(PHONE ? 9 : 12, PHONE ? 5 : 6, 0.15, 0.8, 1, 0.35 + v * 0.18, true, CON_ASP.con), core: coniferCore(7, 0.16, 0.82, 0.75) }))],
   // old-growth redwoods: a long bare trunk, crown from about a third of the way up, narrow, clumpy, some with broken tops
-  tall: [null, [{ cards: coniferCards(PHONE ? 5 : 6, 3, 0.34, 0.62, 0.8), core: coniferCore(5, 0.34, 0.64, 0.8) }],
-         variants(NV, (v) => ({ cards: coniferCards(PHONE ? 9 : 14, PHONE ? 5 : 7, 0.34, v % 2 ? 0.56 : 0.62, 0.8, 0.5 + v * 0.15, v % 2 === 0), core: coniferCore(7, 0.34, 0.64, 0.8) }))],
+  tall: [null, [{ cards: coniferCards(5, 3, 0.34, 0.62, 1.0, 0, true, CON_ASP.tall * 0.5), core: coniferCore(5, 0.34, 0.64, 1.0) }],
+         variants(NV, (v) => ({ cards: coniferCards(PHONE ? 9 : 12, PHONE ? 5 : 6, 0.34, v % 2 ? 0.56 : 0.62, 1.0, 0.5 + v * 0.15, v % 2 === 0, CON_ASP.tall), core: coniferCore(7, 0.34, 0.64, 0.75) }))],
   brd: [null, [{ cards: broadleafCards(2, 7), core: broadleafCore(2, 0) }],
         variants(NV, (v) => { BLOBS = makeBlobs(3 + (v % 2)); const nb = PHONE ? 3 : 3 + (v % 2); return { cards: broadleafCards(nb, PHONE ? 10 : 15), core: broadleafCore(nb, 1) }; })],
 };
+// broadleaf crowns keep their own proportions: where each one's foliage tops out and (5th percentile) starts
+for (const lv of [TREE_GEO.brd[1], TREE_GEO.brd[2]]) for (const g of lv) {
+  const p = g.cards.attributes.position, ys = [];
+  for (let k = 0; k < p.count; k++) ys.push(p.getY(k));
+  ys.sort((a, b) => a - b);
+  g.top = ys[ys.length - 1]; g.bot = ys[Math.floor(ys.length * 0.05)];
+}
 // thin needles and leaves: light wraps round the crown and sprays seen against the sun glow (still x the shadowed sun colour)
 const LAMBERT_TRANSLUCENT = THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
   "float dotNL = saturate( dot( geometryNormal, directLight.direction ) );",
@@ -781,6 +804,7 @@ function forestMats() {
     core: withFade(makeCoreMat(), fade), bark: withFade(barkShader(treeShader(lam({}), "bark", { photo: 0, leak: 0 })), fade),
   };
 }
+const TCORE = new THREE.Color(), IDQ = new THREE.Quaternion();
 const TCOLOR = new THREE.Color(), TQ = new THREE.Quaternion(), TS = new THREE.Vector3(), TP = new THREE.Vector3(), TM = new THREE.Matrix4(), UPY = new THREE.Vector3(0, 1, 0);
 const HSL = {};
 // a crown's colour from the photo, lifted to make up for the darker foliage artwork. Crowns that sat in shadow in the
@@ -805,8 +829,27 @@ function buildTrees(t, lvl) {
   for (let i = a; i < b; i++) {
     const o = i * 12, B = treeBytes;
     const x = ((B[o] << 8) | B[o + 1]) * 0.05 + E.xmin, y = ((B[o + 2] << 8) | B[o + 3]) * 0.05 + E.ymin;
-    const h = ((B[o + 4] << 8) | B[o + 5]) / 100, r = B[o + 6] / 10;
+    const h = ((B[o + 4] << 8) | B[o + 5]) / 100, r = crownR(h, B[o + 6] / 10, B[o + 7]);
     (B[o + 7] === 0 ? (h >= 24 ? recs.tall : recs.con) : recs.brd).push([x, y, h, r, B[o + 8], B[o + 9], B[o + 10], i]);
+  }
+  const under = [];
+  { // conifers whose tops sit inside a taller neighbour's crown are the same crown: keep the tallest
+    const coni = recs.con.concat(recs.tall).sort((p, q) => q[2] - p[2] || p[7] - q[7]);
+    const CELL = 8, grid = new Map(), drop = new Set(); // CELL >= the largest s (0.16 x 46 m)
+    for (const rec of coni) {
+      const x = rec[0], y = rec[1], s = Math.max(2.5, 0.16 * rec[2]);
+      const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL);
+      let hit = false;
+      for (let ix = gx - 1; ix <= gx + 1 && !hit; ix++) for (let iy = gy - 1; iy <= gy + 1 && !hit; iy++) {
+        const cell = grid.get(ix * 4096 + iy);
+        if (cell) for (const q of cell) if ((q[0] - x) ** 2 + (q[1] - y) ** 2 < s * s) { hit = true; break; }
+      }
+      if (hit) { drop.add(rec); under.push(rec); continue; }
+      const key = gx * 4096 + gy;
+      (grid.get(key) || grid.set(key, []).get(key)).push(rec);
+    }
+    recs.con = recs.con.filter((q) => !drop.has(q));
+    recs.tall = recs.tall.filter((q) => !drop.has(q));
   }
   const group = new THREE.Group();
   const FOL = forestMats();
@@ -828,9 +871,11 @@ function buildTrees(t, lvl) {
       const la = ((i * 2246822519) % 1000) / 1000 * Math.PI * 2, lk = (((i * 3266489917) % 1000) / 1000) * 0.045;
       TQ.setFromEuler(new THREE.Euler(Math.cos(la) * lk, spin, Math.sin(la) * lk, "YXZ"));
       const g0 = groundAt(x, y);
-      TP.set(x, g0 - 0.4, -y);
       const jw = 0.88 + (((i * 40503) % 1000) / 1000) * 0.24;
-      TS.set(r * jw, h, r * jw);
+      // broadleaf: the crown keeps its own proportions, top at the measured height, base between 0.2h and 0.4h
+      let sx = r * jw, sy = h, yo = 0, D = 0;
+      if (kind === "brd") { const span = geo.top - geo.bot; sy = THREE.MathUtils.clamp(2.4 * r * jw, 0.6 * h / span, 0.8 * h / span); D = span * sy; yo = h - sy * geo.top; }
+      TP.set(x, g0 - 0.4 + yo, -y); TS.set(sx, sy, sx);
       TM.compose(TP, TQ, TS);
       cards.setMatrixAt(k, TM);
       core.setMatrixAt(k, TM);
@@ -839,10 +884,11 @@ function buildTrees(t, lvl) {
       TCOLOR.getHSL(HSL);
       liftCrown(kind);
       cards.setColorAt(k, TCOLOR);
-      core.setColorAt(k, TCOLOR);
+      core.setColorAt(k, lvl === 2 && kind !== "brd" ? TCORE.copy(TCOLOR).multiplyScalar(0.55) : TCOLOR); // flatter tiers show the core
       // small trees inside the gardens are the orchards: apples, and persimmons like the one in my 10/21 photos
-      if (lvl === 2 && kind === "brd" && h < 8 && inGarden(x, y)) orchard.push([x, y, g0, h, r * jw, i]);
-      trunks.push([x, y, g0, h, kind === "tall" ? Math.max(0.35, h * 0.032) : kind === "con" ? Math.max(0.18, h * 0.024) : Math.max(0.14, h * 0.02), kind, TQ.clone()]); // leans with its crown
+      if (lvl === 2 && kind === "brd" && h < 8 && inGarden(x, y)) orchard.push([x, y, g0, h, r * jw, i, D]);
+      trunks.push([x, y, g0, h, kind === "tall" ? Math.max(0.35, h * 0.032) : kind === "con" ? Math.max(0.18, h * 0.024) : Math.max(0.2, 0.1 * r * jw), kind, TQ.clone(), // leans with its crown
+        kind === "tall" ? h * 0.62 : kind === "con" ? h * 0.42 : h - 0.65 * D + 0.1]); // oaks: up into the dome
     });
     for (const m of [cards, core]) {
       m.instanceMatrix.needsUpdate = true;
@@ -857,11 +903,11 @@ function buildTrees(t, lvl) {
   }
   if (orchard.length) {
     const fr = [];
-    for (const [x, y, g0, h, r, i] of orchard) {
+    for (const [x, y, g0, h, r, i, D] of orchard) {
       const persimmon = hash01(i * 0.37, 1.3) < 0.3, nf = PHONE ? 10 : persimmon ? 34 : 22;
       for (let k = 0; k < nf; k++) {
         const a = hash01(i + k * 1.7, k) * Math.PI * 2, u = hash01(k * 3.1, i) * 2 - 1, rr = r * (0.62 + 0.3 * hash01(i, k * 2.3));
-        const cy = g0 + h * (0.66 + u * 0.22), w = Math.sqrt(1 - u * u * 0.6);
+        const cy = g0 - 0.4 + h - D * (0.5 - u * 0.3), w = Math.sqrt(1 - u * u * 0.6);
         fr.push([x + Math.cos(a) * rr * w, cy, y + Math.sin(a) * rr * w, persimmon ? 0.038 : 0.036,
           persimmon ? [0.86, 0.38, 0.06] : hash01(i, 9) < 0.6 ? [0.6, 0.1, 0.07] : [0.72, 0.66, 0.22]]);
       }
@@ -873,10 +919,11 @@ function buildTrees(t, lvl) {
     fm.computeBoundingSphere();
     group.add(fm);
   }
+  if (lvl === 2) for (const [x, y, h] of under) trunks.push([x, y, groundAt(x, y), h, h >= 24 ? Math.max(0.35, h * 0.032) : Math.max(0.18, h * 0.024), h >= 24 ? "tall" : "con", IDQ, h >= 24 ? h * 0.62 : h * 0.42]);
   if (lvl === 2 && trunks.length) {
     const tm = new THREE.InstancedMesh(trunkGeo, FOL.bark, trunks.length);
-    trunks.forEach(([x, y, g0, h, rt, kind, q], k) => {
-      TM.compose(TP.set(x, g0 - 0.5, -y), q, TS.set(rt, h * (kind === "tall" ? 0.62 : kind === "con" ? 0.42 : 0.4), rt));
+    trunks.forEach(([x, y, g0, h, rt, kind, q, len], k) => {
+      TM.compose(TP.set(x, g0 - 0.5, -y), q, TS.set(rt, len, rt));
       tm.setMatrixAt(k, TM);
       tm.setColorAt(k, kind === "brd" ? OAK_BARK : REDWOOD_BARK);
     });
