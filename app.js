@@ -55,9 +55,10 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261128g"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261129a"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
+const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
 const E = S.extent, SF = S.surface, C = S.context;
 setLoading("Reading the land");
 const [surfH, groundH, ctxH, fineH] = await Promise.all([
@@ -2128,6 +2129,17 @@ scene.add(buildingGroup);
 // Below its pixels the aerial photo smears roads into grey; up close these ribbons take over: asphalt with aggregate and a
 // dashed centre line, pale concrete walkways, compacted-dirt farm tracks. They fade out with distance, so the stop views
 // keep the photo, and they take the 3D trees' shadows.
+// A bridge's own OSM way is drawn as its deck (buildStructures): don't also drape it down the ravine under it.
+const ON_BRIDGE = new Set();
+{
+  const SJ = await STRUCT_JSON;
+  const len = (l) => { let s = 0; for (let i = 1; i < l.length; i++) s += Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]); return s; };
+  const segD = (q, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], t = THREE.MathUtils.clamp(((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1); return Math.hypot(q[0] - a[0] - dx * t, q[1] - a[1] - dy * t); };
+  const on = (q, l) => { for (let i = 0; i < l.length - 1; i++) if (segD(q, l[i], l[i + 1]) < 2) return true; return false; };
+  // only bridges buildStructures actually draws (2+ points, 6 m or longer) on the campus model
+  const br = ((SJ && SJ.bridges) || []).filter((b) => b.l.length >= 2 && len(b.l) >= 6 && b.l.some(([x, y]) => inMain(x, y)));
+  for (const p of S.paths) if (br.some((b) => p.p.every((q) => on(q, b.l)))) ON_BRIDGE.add(p);
+}
 {
   const KINDS = {
     road: { w: 6.4, step: 3, lift: 0.18, col: 0x97948a },
@@ -2137,7 +2149,7 @@ scene.add(buildingGroup);
   for (const [kind, K] of Object.entries(KINDS)) {
     const pos = [], rib = [], idx = [], nrm = [], fol = [];
     for (const path of S.paths) {
-      if (path.c !== kind || path.p.length < 2) continue;
+      if (path.c !== kind || path.p.length < 2 || ON_BRIDGE.has(path)) continue;
       // resample the line every few metres so the ribbon follows the ground
       const pts = [];
       for (let i = 0; i < path.p.length - 1; i++) {
@@ -2373,7 +2385,7 @@ const POPUP = (() => {
 // parapet and columns down to the ground. The Farm's deer fence and the campus walls stand along their lines.
 const STRUCT = { piers: [] };
 async function buildStructures() {
-  const SJ = await fetch("data/structures.json?v=" + BUILD).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const SJ = await STRUCT_JSON;
   if (!SJ) return;
   const gAt = (x, y) => groundY(x, y);
   const wood = landShader(lam({ color: 0xb0aea0 }), "pierDeck", 1); // the photo's sunlit deck, before the planks darken it
@@ -2597,10 +2609,42 @@ async function loadCity() {
             tone.r * d, tone.g * d, tone.b * d, tone.r, tone.g, tone.b, tone.r, tone.g, tone.b);
     for (let k = 0; k < 6; k++) ws.push(seed);
   };
+  const U = CJ.u || [];                                  // use codes (tools/city_use.py): 2 canopy, 3 tank, 4 lifeguard tower, 5 not there, 6 carport
+  const cityPosts = [];                                  // [x, y, ground, top]: canopy posts
+  const FASCIA = new THREE.Color(0xe2ded6), CARPORT = new THREE.Color(0x8d877d), tankCol = new THREE.Color();
+  const plainQuad = (a, c, y0, y1, tone) => {            // a wall strip with no windows (drawn with the plain roofs)
+    plain.p.push(a.x, y0, -a.y, c.x, y0, -c.y, c.x, y1, -c.y, a.x, y0, -a.y, c.x, y1, -c.y, a.x, y1, -a.y);
+    for (let k = 0; k < 6; k++) plain.c.push(tone.r, tone.g, tone.b);
+  };
+  // lifeguard towers: a pale hut on a deck on four legs, not a box down to the sand (plain-roof mesh: no extra draw)
+  const LG_WALL = new THREE.Color(0xb7cfdc), LG_GLASS = new THREE.Color(0x2b3338), LG_TRIM = new THREE.Color(0xeeece6), LG_LEG = new THREE.Color(0x8b8378);
+  const lifeguardTower = (pts, g0, top) => {
+    const m = pts.length;
+    let cx = 0, cy = 0; for (const q of pts) { cx += q.x; cy += q.y; } cx /= m; cy /= m;
+    const ring = (sc) => pts.map((q) => new THREE.Vector2(cx + (q.x - cx) * sc, cy + (q.y - cy) * sc));
+    const floor = top - 2.6, cab = ring(0.78), deck = ring(1.0), roof = ring(0.88);
+    for (let k = 0; k < m; k++) { // cabin: pale panel, dark window band, white fascia; the deck's edge
+      const a = cab[k], b = cab[(k + 1) % m];
+      plainQuad(a, b, floor, floor + 1.0, LG_WALL); plainQuad(a, b, floor + 1.0, top - 0.45, LG_GLASS); plainQuad(a, b, top - 0.45, top, LG_TRIM);
+      plainQuad(deck[k], deck[(k + 1) % m], floor - 0.15, floor, LG_LEG);
+    }
+    // roof and deck: each k pushes one vertex to the roof triangle, then one to the deck triangle (keep that order)
+    for (const [i0, i1, i2] of THREE.ShapeUtils.triangulateShape(deck, [])) for (const k of [i0, i2, i1]) {
+      plain.p.push(roof[k].x, top, -roof[k].y); plain.c.push(LG_TRIM.r, LG_TRIM.g, LG_TRIM.b);
+      plain.p.push(deck[k].x, floor, -deck[k].y); plain.c.push(LG_LEG.r, LG_LEG.g, LG_LEG.b);
+    }
+    for (const q of ring(0.85)) { // four 0.2 m legs, sunk into the sand
+      const c4 = [[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1]].map(([dx, dy]) => new THREE.Vector2(q.x + dx, q.y + dy));
+      for (let k = 0; k < 4; k++) plainQuad(c4[k], c4[(k + 1) % 4], g0 - 1.0, floor - 0.15, LG_LEG);
+    }
+  };
   const toAtlas = (x, y, box, uv) => [uv[0] + ((x - box[0]) / (box[2] - box[0])) * (uv[2] - uv[0]), uv[1] + ((y - box[1]) / (box[3] - box[1])) * (uv[3] - uv[1])];
   for (let i = 0; i < CJ.b.length; i++) {
-    const b = CJ.b[i], e = X[i];
-    const h = b[0] / 10, rgb = b[1], n = (b.length - 2) / 2;
+    const b = CJ.b[i], e = X[i], use = U[i] | 0;
+    if (use === 5) continue;                             // not there in the 2025 photo (summer beach stage, demolished)
+    const open = use === 2 || use === 6;                 // canopy or carport: a roof on posts
+    const h = use === 2 ? Math.min(b[0] / 10, 5) : use === 6 ? Math.min(b[0] / 10, 2.7) : use === 4 ? 4 : b[0] / 10;
+    const rgb = b[1], n = (b.length - 2) / 2;
     let pts = [];
     for (let k = 0; k < n; k++) pts.push(new THREE.Vector2(b[2 + 2 * k] / 2, b[3 + 2 * k] / 2));
     if (THREE.ShapeUtils.isClockWise(pts)) pts = pts.reverse();
@@ -2615,7 +2659,8 @@ async function loadCity() {
       if (pier) { meanG = pier.deck; lo_ = pier.deck - 0.4; } // on the wharf: stand on its deck, not in the water
     }
     const top = meanG + h;
-    const rk = e ? e[15] : 0;
+    if (use === 4) { lifeguardTower(pts, minG, top); continue; }
+    const rk = e && !open && use !== 3 ? e[15] : 0;
     const rr = rk ? Math.min(e[17], Math.max(0.8, h - 2.6)) : 0;
     const eave = top - rr;
     col.setRGB(((rgb >> 16) & 255) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255, THREE.SRGBColorSpace);
@@ -2627,7 +2672,17 @@ async function loadCity() {
     if (house) wcol.setHex(HOUSE_TONES[Math.floor(hs * HOUSE_TONES.length)], THREE.SRGBColorSpace);
     else wcol.copy(col).lerp(wallTone, 0.6);
     const seed = house ? -(0.05 + 0.95 * hs) : 0.05 + 0.95 * hs; // negative = house walls (see addWindows)
-    for (let k = 0; k < n; k++) wallQuad(pts[k], pts[(k + 1) % n], lo_, eave, wcol, seed, meanG);
+    if (open) {
+      const under = top - 0.35, gap = use === 6 ? 3.5 : 6;
+      for (let k = 0; k < n; k++) {
+        const a = pts[k], c = pts[(k + 1) % n], m = Math.max(1, Math.round(a.distanceTo(c) / gap));
+        plainQuad(a, c, under, top, use === 6 ? CARPORT : FASCIA);
+        for (let s = 0; s < m; s++) { const x = a.x + ((c.x - a.x) * s) / m, y = a.y + ((c.y - a.y) * s) / m; cityPosts.push([x, y, ctxAt(x, y) - RING_DROP, under]); }
+      }
+    } else if (use === 3) {
+      tankCol.copy(col).lerp(wallTone, 0.35);
+      for (let k = 0; k < n; k++) plainQuad(pts[k], pts[(k + 1) % n], lo_, eave, tankCol);
+    } else for (let k = 0; k < n; k++) wallQuad(pts[k], pts[(k + 1) % n], lo_, eave, wcol, seed, meanG);
     // the roof surface, as triangles in map coordinates
     let tris; // flat list of [x, y(height), z, mapX, mapY]
     if (rk) {
@@ -2671,6 +2726,12 @@ async function loadCity() {
   mk([["position", wp, 3], ["color", wc, 3], ["aSeed", ws, 1], ["aBase", wb, 1]], addWindows(landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityWalls", 1), "cityWalls-windows"));
   if (plain.p.length) mk([["position", plain.p, 3], ["color", plain.c, 3]], landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityRoofs", 1, 0, { photo: 1 }));
   lo.forEach((L, k) => { if (L.p.length) mk([["position", L.p, 3], ["uv", L.uv, 2]], landShader(lam({ map: loTex[k], side: THREE.DoubleSide }), "cityRoofsPhoto", 1, 0, { leak: 0.4, photo: 1 })); });
+  if (cityPosts.length) { // canopy and carport posts, one instanced draw
+    const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), landShader(lam({ color: 0x6b6258 }), "posts", 1), cityPosts.length);
+    cityPosts.forEach(([x, y, g0, t], k) => { TM.compose(TP.set(x, g0 - 0.2, -y), TQ.identity(), TS.set(0.18, Math.max(0.3, t - g0 + 0.2), 0.18)); pm.setMatrixAt(k, TM); });
+    pm.receiveShadow = true; pm.computeBoundingSphere();
+    scene.add(pm); cityMats.push(pm.material);
+  }
   // the 0.24 m pages: built now, shown once their page has loaded and the camera is near that block
   hi.forEach((H, k) => {
     if (!H.p.length) return;
