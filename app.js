@@ -55,7 +55,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261130h"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261130i"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
@@ -4486,7 +4486,7 @@ $("#aboutBtn").addEventListener("click", () => {
     <li>Drag to look around, scroll or pinch to zoom, right-drag or two-finger drag to move.</li>
     <li>Turn layers on and off at the top right of the map. The Return button brings back the stop's view.</li></ul>
     <h3>Map data</h3>
-    <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 12 cm per pixel in central Santa Cruz), streamed in as you fly closer. Every building's roof is its own photo from that flight. Building heights and many roof shapes are measured from USGS 3DEP lidar (Santa Cruz County, 2020); where the lidar can't see a roof, the shape is read from the light on it in the photo, an estimate. Wall colours and windows are illustrative.</li><li>The wharf, harbour jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors). The lighthouse at Lighthouse Point and the Boardwalk's beach arcade are simple hand models, not scans.</li></ul>
+    <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 12 cm per pixel in central Santa Cruz), streamed in as you fly closer. Every building's roof is its own photo from that flight. Building heights and many roof shapes are measured from USGS 3DEP lidar (Santa Cruz County, 2020); where the lidar can't see a roof, the shape is read from the light on it in the photo, an estimate. Wall colours and windows are illustrative.</li><li>The wharf, harbour jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors). The lighthouse at Lighthouse Point and the Boardwalk's beach arcade are simple hand models, not scans.</li><li>The Giant Dipper and the Double Shot tower: track lines from OpenStreetMap (© OpenStreetMap contributors), heights from the USGS 2020 lidar surface. The timber lattice is a pattern, not a scan.</li></ul>
     <h3>References</h3>
     <ul class="refs">${REFERENCES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   overlayOpener = $("#aboutBtn");
@@ -4777,10 +4777,80 @@ if (PRESENT) {
 // Everything the walk will need is built while the loading screen is up, its shaders compile off the main
 // thread, and one hidden full draw sends its textures and buffers to the GPU. Nothing builds, compiles or
 // uploads for the first time in the middle of a flight (that was a 150 ms freeze).
+// the Boardwalk's Giant Dipper (white timber lattice under a red track) and the Double Shot tower: track lines from
+// OpenStreetMap, heights from the 2020 lidar surface (tools/rides.py). The lattice is a pattern, not a scan.
+async function buildRides() {
+  if (PHONE) return;
+  const R = await fetch(DV("data/rides.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!R) return;
+  // lattice: posts, ledgers and X-braces; one tile is 3 m along by 3.6 m up
+  const [cv, g] = makeCanvas(256, 256);
+  g.fillStyle = "#000"; g.fillRect(0, 0, 256, 256); g.fillStyle = g.strokeStyle = "#fff";
+  for (const x of [0, 128, 256]) g.fillRect(x - 7, 0, 14, 256);
+  for (const y of [0, 128, 256]) g.fillRect(0, y - 6, 256, 12);
+  g.lineWidth = 8;
+  for (const [cx, cy] of [[0, 0], [128, 0], [0, 128], [128, 128]]) { g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + 128, cy + 128); g.moveTo(cx + 128, cy); g.lineTo(cx, cy + 128); g.stroke(); }
+  const cover = new THREE.CanvasTexture(cv);
+  cover.wrapS = cover.wrapT = THREE.RepeatWrapping; cover.anisotropy = MAX_ANISO; cover.colorSpace = THREE.NoColorSpace;
+  // white at every mip (no map, no alpha test): far off the lattice becomes a steady see-through veil, not sparkle
+  const latMat = twoSided(landShader(lam({ color: 0xece8df, alphaMap: cover, side: THREE.DoubleSide, alphaToCoverage: true }), "rideLattice", 1));
+  if (!renderer.getContext().getParameter(renderer.getContext().SAMPLES)) latMat.alphaTest = 0.35; // no MSAA: alpha-to-coverage does nothing
+  const solidMat = landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "rideSolid", 1);
+  const L = { p: [], n: [], uv: [], i: [] }, Sd = { p: [], n: [], c: [], i: [] };
+  const RED = new THREE.Color(0xa8322b), DECK = new THREE.Color(0x8a3b31), WHITE = new THREE.Color(0xf1efe9);
+  R.tracks.forEach((t, w) => {
+    const n = t.length / 3; let along = 0;
+    const lat0 = L.p.length / 3, band0 = Sd.p.length / 3;
+    for (let k = 0; k < n; k++) {
+      const x = t[k * 3], y = t[k * 3 + 1], h = t[k * 3 + 2];
+      const a = Math.max(0, k - 1), b = Math.min(n - 1, k + 1);
+      let tx = t[b * 3] - t[a * 3], ty = t[b * 3 + 1] - t[a * 3 + 1]; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+      if (k) along += Math.hypot(x - t[(k - 1) * 3], y - t[(k - 1) * 3 + 1]);
+      const g0 = groundY(x, y), top = g0 + h + 0.04 * w; // the offset keeps overlapping decks from fighting
+      // lattice: one wall on the centreline, ledgers level (v from world height)
+      const nl = new THREE.Vector3(-ty * 0.45, 0.89, -tx * 0.45).normalize();
+      for (const Y of [g0 - 1.5, top - 0.9]) { L.p.push(x, Y, -y); L.n.push(nl.x, nl.y, nl.z); L.uv.push(along / 3, Y / 3.6); }
+      // red band and deck
+      for (const Y of [top - 0.9, top]) { Sd.p.push(x, Y, -y); Sd.n.push(-ty, 0, -tx); Sd.c.push(RED.r, RED.g, RED.b); }
+      for (const sgn of [-1, 1]) { Sd.p.push(x - sgn * ty * 0.6, top, -(y + sgn * tx * 0.6)); Sd.n.push(0, 1, 0); Sd.c.push(DECK.r, DECK.g, DECK.b); }
+    }
+    for (let k = 0; k < n - 1; k++) {
+      const a = lat0 + k * 2; L.i.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      const s0 = band0 + k * 4, s1 = s0 + 4;
+      Sd.i.push(s0, s1, s0 + 1, s0 + 1, s1, s1 + 1);           // band
+      Sd.i.push(s0 + 2, s1 + 2, s0 + 3, s0 + 3, s1 + 2, s1 + 3); // deck
+    }
+  });
+  const mk = (A, attrs, mat, cast) => {
+    const geo = new THREE.BufferGeometry();
+    for (const [k, v, sz] of attrs) geo.setAttribute(k, new THREE.Float32BufferAttribute(v, sz));
+    geo.setIndex(A.i); geo.computeBoundingSphere();
+    return geo;
+  };
+  const parts = [];
+  if (Sd.p.length) parts.push(mk(Sd, [["position", Sd.p, 3], ["normal", Sd.n, 3], ["color", Sd.c, 3]]).toNonIndexed());
+  for (const [x, y, h] of R.towers || []) { // mast, cap, seat ring
+    const g0 = groundY(x, y);
+    for (const [w, hh, yc] of [[1.8, h + 1.5, g0 - 1.5 + (h + 1.5) / 2], [3, 2.4, g0 + h - 1.2], [5, 1.6, g0 + 2.8]]) {
+      const bx = new THREE.BoxGeometry(w, hh, w).toNonIndexed(); bx.translate(x, yc, -y); bx.deleteAttribute("uv");
+      bx.setAttribute("color", new THREE.Float32BufferAttribute(new Array(bx.attributes.position.count).fill(0).flatMap(() => [WHITE.r, WHITE.g, WHITE.b]), 3));
+      parts.push(bx);
+    }
+  }
+  if (L.p.length) {
+    const m = new THREE.Mesh(mk(L, [["position", L.p, 3], ["normal", L.n, 3], ["uv", L.uv, 2]]), latMat);
+    m.castShadow = false; m.receiveShadow = !PHONE; scene.add(m);
+  }
+  if (parts.length) {
+    const m = new THREE.Mesh(mergeGeometries(parts), solidMat);
+    m.castShadow = m.receiveShadow = !PHONE; scene.add(m);
+  }
+}
 async function warmUp() {
   setLoading("Getting the walk ready");
   try { await buildStructures(); } catch (e) { console.warn("structures", e); }
   try { await loadCity(); } catch (e) { console.warn("city", e); }
+  try { await buildRides(); } catch (e) { console.warn("rides", e); }
   if (cropBytes && !CROP.ready) buildCrops();
   // one tile's trees at both levels: every other tile reuses these shaders
   const has = (t) => { const i = t.r * TL.cols + t.c; return TR.offsets[i + 1] - TR.offsets[i] > 50; };
