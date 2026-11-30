@@ -333,7 +333,8 @@ const FRAME_GLSL = `
 // aerial perspective: a marine layer thickest in the low air (exponential, real-metre scale height), mixed in display-linear
 // light after tone mapping, coloured by the sky just above the horizon at that azimuth, so far land and sea meet the
 // sky without a seam. ?haze= in 1e-5 per metre (0 = off).
-const HZ_B0 = (() => { const q = parseFloat(new URLSearchParams(location.search).get("haze")); return q >= 0 ? q * 1e-5 : 5e-5; })();
+// Off by default (Ian prefers the clear view); ?haze=5 brings the marine layer back for comparison.
+const HZ_B0 = (() => { const q = parseFloat(new URLSearchParams(location.search).get("haze")); return q >= 0 ? q * 1e-5 : 0; })();
 const HZ_HS = 700; // marine-layer scale height, real metres
 const HAZE_GLSL = `
   {
@@ -343,7 +344,7 @@ const HAZE_GLSL = `
     float h0 = max(cameraPosition.y, 0.0) * ${(1 / EXAG).toFixed(5)}, h1 = max(vWPos.y, 0.0) * ${(1 / EXAG).toFixed(5)}, dh = h1 - h0;
     float e0 = exp(-h0 / ${HZ_HS.toFixed(1)});
     float dens = abs(dh) > 0.5 ? ${HZ_HS.toFixed(1)} * (e0 - exp(-h1 / ${HZ_HS.toFixed(1)})) / dh : e0;
-    float ff = 1.0 - exp(-${HZ_B0.toExponential(3)} * fd * dens);
+    float ff = ${HZ_B0 > 0 ? "1.0" : "0.0"} * (1.0 - exp(-${HZ_B0.toExponential(3)} * fd * dens));
     // in-scatter colour: the sky just above the horizon at this azimuth (never the zenith or the sun: no blob under a top-down camera)
     vec2 hz = vdir.xz; float hl = length(hz); hz = hl > 1e-4 ? hz / hl : vec2(1.0, 0.0);
     vec3 sk = min(textureCube(uSkyCube, normalize(vec3(hz.x, max(vdir.y, 0.0) + 0.05, hz.y))).rgb, vec3(4.0));
