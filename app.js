@@ -232,7 +232,7 @@ const FRAME_GLSL = `
       }
       // lush season: the 2025 flight was in dry summer; show grass and leaves green (soil, paths, roofs untouched)
       vec3 wbP = mix(vec3(1.0), uWB, uPhoto); // the photo's warm white balance, corrected
-      {
+      if (uGrade > 0.5) {
         vec3 c0 = diffuseColor.rgb;
         float L0 = dot(c0, vec3(0.2126, 0.7152, 0.0722));
         float gr = c0.g / max(c0.r, 1e-4), bg = c0.b / max(c0.g, 1e-4);
@@ -243,7 +243,7 @@ const FRAME_GLSL = `
         lush = mix(lush, c0 * vec3(0.62, 0.97, 0.62), 0.4);
         lush *= mix(0.9, 1.08, vnoise(vWPos * 0.21)) * mix(0.94, 1.04, vnoise(vWPos * 1.3));
         diffuseColor.rgb = mix(c0 * wbP, lush, veg * uGrade * uGreen);
-      }
+      } else diffuseColor.rgb *= wbP;
       // shade: the County photo clips tree and building shadows to near-black. Real shade under a clear sky is a dark slate
       // green-grey, so the darkest pixels get a cool floor (additive, fading out by linear luminance 0.05). Land only.
       if (uIsBuilding < 0.5) {
@@ -282,7 +282,7 @@ const FRAME_GLSL = `
       float flatCan = (1.0 - uGround) * (1.0 - uIsBuilding) * smoothstep(2.0, 6.0, vFol.x);
       if (flatCan > 0.001) {
         float gaps = mix(0.62, 1.0, smoothstep(0.3, 0.7, vnoise(vWPos * 0.22) * 0.65 + vnoise(vWPos * 0.6) * 0.35));
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.6, 0.66, 0.6) * gaps, flatCan);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.85, 0.95, 1.05) * gaps, flatCan);
       }
       // low, steep faces by the sea are the sandstone and mudstone bluffs (West Cliff, Natural Bridges): layered rock in
       // tan and grey, darker at the wet foot; steep faces inland are wooded ravines, so they keep a foliage-in-shade tone
@@ -549,6 +549,7 @@ function foliageTex(canvas) {
   t.anisotropy = MAX_ANISO;
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.premultiplyAlpha = true; // the canvas is premultiplied already: no black fringes in the mipmaps (treeShader undoes it)
   return t;
 }
 const SPRAY_TEX = foliageTex(sprayTexture()), LEAF_TEX = foliageTex(leafTexture());
@@ -680,11 +681,27 @@ const TREE_GEO = {
   brd: [null, [{ cards: broadleafCards(2, 7), core: broadleafCore(2, 0) }],
         variants(NV, (v) => { BLOBS = makeBlobs(3 + (v % 2)); const nb = PHONE ? 3 : 3 + (v % 2); return { cards: broadleafCards(nb, PHONE ? 10 : 15), core: broadleafCore(nb, 1) }; })],
 };
+// thin needles and leaves: light wraps round the crown and sprays seen against the sun glow (still x the shadowed sun colour)
+const LAMBERT_TRANSLUCENT = THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
+  "float dotNL = saturate( dot( geometryNormal, directLight.direction ) );",
+  "float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + 0.35 ) / 1.35 ) + 0.45 * pow( saturate( dot( -geometryViewDir, directLight.direction ) ), 4.0 );");
+console.assert(LAMBERT_TRANSLUCENT.includes("+ 0.35"), "foliage wrap patch did not apply");
+const FOLIAGE_GAIN = 2.0;                       // the grey needle and leaf art averages ~0.5: back up to the crown colour
+const SKY_TINT = "vec3(0.92, 0.98, 1.15)";      // shade on leaves is lit by blue sky
+// o: { foliage, translucent, photo = 1, leak = 0.3, grade }. Every material sampling a foliageTex sheet comes through here.
 function treeShader(mat, key, o = {}) {
-  landShader(mat, key, 1, o.grade ?? 1, { leak: o.leak ?? 0.3, photo: o.photo ?? 1 });
+  landShader(mat, key, 1, o.foliage ? 0 : (o.grade ?? 1), { leak: o.leak ?? 0.3, photo: o.photo ?? 1 });
   const base = mat.onBeforeCompile;
   mat.onBeforeCompile = (sh) => {
     base(sh);
+    if (o.translucent) sh.fragmentShader = sh.fragmentShader.replace("#include <lights_lambert_pars_fragment>", LAMBERT_TRANSLUCENT);
+    sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+#ifdef USE_MAP
+  diffuseColor.rgb /= max(sampledDiffuseColor.a, 0.05); // foliage sheets are premultiplied
+  ${o.foliage ? `diffuseColor.rgb *= ${FOLIAGE_GAIN.toFixed(2)};` : ""}
+#endif`);
+    if (o.foliage) sh.fragmentShader = sh.fragmentShader.replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+  reflectedLight.indirectDiffuse *= mix(vec3(1.0), ${SKY_TINT}, 1.0 - uBeyond);`);
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aT;\nvarying float vT;\nuniform float uTime;")
       .replace("#include <begin_vertex>", `#include <begin_vertex>
@@ -732,9 +749,9 @@ function twoSided(mat) {
   mat.customProgramCacheKey = () => key + "|2s";
   return mat;
 }
-const cardMat = (map, key) => twoSided(treeShader(lam({ map, side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), key));
+const cardMat = (map, key) => twoSided(treeShader(lam({ map, side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), key, { foliage: true, translucent: true }));
 function makeCoreMat() {
-  const coreMat = treeShader(lam({ color: 0x6a6a6a }), "foliageCore");
+  const coreMat = treeShader(lam({ color: 0xb4b4b4 }), "foliageCore", { foliage: true });
   // the inner crown volume: break it into dark gaps and lit clumps so it never reads as a smooth cone
   const b = coreMat.onBeforeCompile;
   coreMat.onBeforeCompile = (sh) => { b(sh); sh.fragmentShader = sh.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
@@ -769,11 +786,13 @@ const HSL = {};
 // a crown's colour from the photo, lifted to make up for the darker foliage artwork. Crowns that sat in shadow in the
 // photo are nearly black: give them a floor, in a redwood or oak green, so a tree beside the camera is never a black shape
 function liftCrown(kind) {
-  TCOLOR.getHSL(HSL);
+  TCOLOR.getHSL(HSL); // linear values in r170
+  const brd = kind === "brd";
   const dark = 1 - THREE.MathUtils.smoothstep(HSL.l, 0.06, 0.16);
-  const h = THREE.MathUtils.lerp(HSL.h, kind === "brd" ? 0.22 : 0.27, dark);
-  const sat = Math.max(Math.min(1, HSL.s * 1.12), 0.3 * dark);
-  const l = Math.max(Math.min(1, HSL.l * (kind === "brd" ? 1.25 : 1.3)), kind === "brd" ? 0.17 : 0.14);
+  let dh = (brd ? 0.30 : 0.37) - HSL.h; dh -= Math.round(dh); // shortest way round the hue circle
+  const h = HSL.h + dh * Math.max(dark, 0.6);
+  const sat = THREE.MathUtils.clamp(HSL.s, 0.25, 0.45);
+  const l = Math.max(Math.min(1, HSL.l * (brd ? 1.25 : 1.3)), brd ? 0.2 : 0.17);
   TCOLOR.setHSL(h, sat, l);
 }
 // bark seen in the forest's shade: weathered cinnamon-grey redwood/fir, grey oak. Phones draw no shadow map,
@@ -913,8 +932,8 @@ function crossedCards(n) {
 const FAR = {
   geo: { con: crossedCards(2), brd: crossedCards(3) },
   mat: {
-    con: twoSided(treeShader(lam({ map: silhouette("con"), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "farCon")),
-    brd: twoSided(treeShader(lam({ map: silhouette("brd"), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "farBrd")),
+    con: twoSided(treeShader(lam({ map: silhouette("con"), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "farCon", { foliage: true, translucent: true })),
+    brd: twoSided(treeShader(lam({ map: silhouette("brd"), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "farBrd", { foliage: true, translucent: true })),
   },
   chunks: [], size: 1000, radius: PHONE ? 2600 : 5200, perUpdate: 2,
 };
@@ -956,7 +975,7 @@ function nearTone() {
   for (const k of ["con", "brd"]) { const a = acc[k], m = Math.max(1, a[3]); NEAR_TONE[k] = new THREE.Color(a[0] / m, a[1] / m, a[2] / m); }
   return NEAR_TONE;
 }
-const FAR_DIM = 0.78; // simple cards catch more sun than a full crown with a shaded core; this brings them back into line
+const FAR_DIM = 0.33; // simple cards catch more sun than a full crown with a shaded core (no core, wrap light, no premultiply loss): matched to the campus forest at its edge
 function buildFarChunk(ch) {
   dbg("far");
   const lists = { con: [], brd: [] }, step = 16;
