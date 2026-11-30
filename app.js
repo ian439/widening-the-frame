@@ -1081,7 +1081,9 @@ for (let y0 = C.ymin; y0 < C.ymax; y0 += FAR.size) {
     const inside = x0 >= E.xmin && x0 + FAR.size <= E.xmax && y0 >= E.ymin && y0 + FAR.size <= E.ymax;
     if (inside) continue;
     const cx = x0 + FAR.size / 2, cy = y0 + FAR.size / 2;
-    FAR.chunks.push({ x0, y0, center: new THREE.Vector3(cx, ctxAt(cx, cy) + 15, -cy), group: null, built: false });
+    const key = (x0 - C.xmin) / FAR.size + "_" + (C.ymax - y0 - FAR.size) / FAR.size;
+    FAR.chunks.push({ x0, y0, center: new THREE.Vector3(cx, ctxAt(cx, cy) + 15, -cy), group: null, built: false,
+      ct: (CT.idx && CT.idx.blocks[key]) || null, near: null, nearOn: false, nf: null });
   }
 }
 const hash01 = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -1130,6 +1132,7 @@ function buildFarChunk(ch) {
   if (rg) for (let i = rg[0]; i < rg[1]; i++) {
     const o = i * 12, B = CT.buf;
     const x = CT.idx.x0 + (B[o] | (B[o + 1] << 8)) / 4, y = CT.idx.y0 + (B[o + 2] | (B[o + 3] << 8)) / 4;
+    if (inMain(x, y)) continue; // the campus model has its own trees here
     const h = (B[o + 4] | (B[o + 5] << 8)) / 100, r = B[o + 6] / 10;
     (B[o + 7] === 0 ? lists.con : lists.brd).push([x, y, groundY(x, y) + 0.5, h, hash01(x * 0.37, y * 0.71), r, B[o + 8], B[o + 9], B[o + 10]]);
   }
@@ -1161,14 +1164,20 @@ function buildFarChunk(ch) {
   ch.built = true;
 }
 function updateFar() {
-  let built = 0;
+  let built = 0, nearBuilt = 0;
   const near = [];
   for (const ch of FAR.chunks) {
     const d = camera.position.distanceTo(ch.center);
     sph.set(ch.center, FAR.size * 0.75);
     const want = d < FAR.radius && frustum.intersectsSphere(sph);
     if (want && !ch.built) near.push([d, ch]);
-    if (ch.group) ch.group.visible = d < FAR.radius; // three.js culls each mesh per frame; want only orders builds
+    if (ch.ct && ch.built && !PHONE) { // town crowns within 1.6 km (at most one built per update)
+      const close = d < (ch.nearOn ? CITY_NEAR.off : CITY_NEAR.on) && (want || ch.nearOn);
+      if (close !== ch.nearOn) { if (!close || ch.near || nearBuilt++ < 1) setCityNear(ch, close); }
+      else if (ch.near && !ch.nearOn && !ch.nf && d > FAR.radius) disposeCityNear(ch);
+    }
+    // three.js culls each mesh per frame; want only orders builds. Cards hide once the crowns have fully dissolved in
+    if (ch.group) ch.group.visible = d < FAR.radius && !(ch.nearOn && !ch.nf);
   }
   near.sort((a, b) => a[0] - b[0]);
   for (const [, ch] of near) { if (built++ >= FAR.perUpdate) break; buildFarChunk(ch); ch.group.visible = true; }
@@ -1215,6 +1224,63 @@ function stepFades() {
     t.mat.userData.uGround.value = THREE.MathUtils.lerp(f.g0, f.to ? 1 : 0, p);
     if (p >= 1) endFade(t);
   }
+}
+// town trees near the camera: the campus's level-1 crowns (same shapes, same colour lift), from the same city_trees
+// records as the far cards; they dissolve in over the cards within 1.6 km and out past 1.9 km
+const CITY_NEAR = { on: 1600, off: 1900, fading: new Set() };
+function buildCityNear(ch) {
+  dbg("cityNear");
+  const FOL = forestMats(), group = new THREE.Group(), B = CT.buf, recs = { con: [], tall: [], brd: [] };
+  group.userData.fade = FOL.fade; group.userData.mats = FOL;
+  for (let i = ch.ct[0]; i < ch.ct[1]; i++) {
+    const o = i * 12, x = CT.idx.x0 + (B[o] | (B[o + 1] << 8)) / 4, y = CT.idx.y0 + (B[o + 2] | (B[o + 3] << 8)) / 4;
+    if (inMain(x, y)) continue;
+    const h = (B[o + 4] | (B[o + 5] << 8)) / 100, r = crownR(h, B[o + 6] / 10, B[o + 7]);
+    (B[o + 7] === 0 ? (h >= 24 ? recs.tall : recs.con) : recs.brd).push([x, y, h, r, B[o + 8], B[o + 9], B[o + 10], i]);
+  }
+  for (const kind of ["con", "tall", "brd"]) {
+    const L = recs[kind]; if (!L.length) continue;
+    const geo = TREE_GEO[kind][1][0];
+    const cards = new THREE.InstancedMesh(geo.cards, FOL[kind === "tall" ? "con" : kind], L.length);
+    const core = new THREE.InstancedMesh(geo.core, FOL.core, L.length);
+    L.forEach(([x, y, h, r, cr, cg, cb, i], k) => {
+      const jw = 0.88 + (((i * 40503) % 1000) / 1000) * 0.24;
+      let sy = h, yo = 0;
+      if (kind === "brd") { const span = geo.top - geo.bot; sy = THREE.MathUtils.clamp(2.4 * r * jw, 0.6 * h / span, 0.8 * h / span); yo = h - sy * geo.top; }
+      TQ.setFromAxisAngle(UPY, (((i * 2654435761) % 1000) / 1000) * Math.PI * 2);
+      TM.compose(TP.set(x, groundY(x, y) - 0.4 + yo, -y), TQ, TS.set(r * jw, sy, r * jw));
+      cards.setMatrixAt(k, TM); core.setMatrixAt(k, TM);
+      TCOLOR.setRGB(cr / 255, cg / 255, cb / 255, THREE.SRGBColorSpace); liftCrown(kind);
+      cards.setColorAt(k, TCOLOR); core.setColorAt(k, TCOLOR);
+    });
+    // no shadows: the photo under them already holds their real shadows
+    for (const m of [cards, core]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; m.castShadow = false; m.receiveShadow = false; m.computeBoundingSphere(); group.add(m); }
+  }
+  group.visible = false; scene.add(group); return group;
+}
+function setCityNear(ch, on) {
+  if (on && !ch.near) ch.near = buildCityNear(ch);
+  ch.nearOn = on;
+  const f = ch.near.userData.fade.value;
+  if (REDUCED) { f.set(0, 1); ch.near.visible = on; ch.nf = null; CITY_NEAR.fading.delete(ch); return; }
+  ch.near.visible = true; f.set(on ? 0 : 1, 0); // 0 = arriving, 1 = leaving (see withFade)
+  ch.nf = { on, t0: performance.now() / 1000 }; CITY_NEAR.fading.add(ch);
+}
+function stepCityFades() {
+  const now = performance.now() / 1000;
+  for (const ch of CITY_NEAR.fading) {
+    const p = THREE.MathUtils.smoothstep(now - ch.nf.t0, 0, FADE_S);
+    ch.near.userData.fade.value.y = p;
+    if (p < 1) continue;
+    if (!ch.nf.on) { ch.near.visible = false; ch.near.userData.fade.value.set(0, 1); }
+    ch.nf = null; CITY_NEAR.fading.delete(ch);
+  }
+}
+function disposeCityNear(ch) {
+  scene.remove(ch.near);
+  for (const m of ch.near.children) m.dispose(); // instance buffers only: TREE_GEO is shared
+  for (const k of ["con", "brd", "core", "bark"]) ch.near.userData.mats[k].dispose();
+  ch.near = null;
 }
 const TREES = { full: PHONE ? 4 : 9, simple: PHONE ? 14 : 46 };
 
@@ -4338,7 +4404,7 @@ function frame(now) {
   stepPlay(now);
   pmark("steps");
   stepPrints(dt); pmark("prints");
-  stepFades();
+  stepFades(); stepCityFades();
   updateCrops(dt); pmark("crops");
   for (const c of carousels) c && c.tick(now);
   { const ls = STOPS[state.i]; if (ls && ls.captions && !LENS.touched && now - PLAY.t0 > LENS_FLIP_MS && sections[state.i].querySelector(".lens").dataset.mode === "then") setLens(state.i, "now", false); }
