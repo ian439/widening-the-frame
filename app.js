@@ -2969,7 +2969,9 @@ async function buildStructures() {
   const cols = [...pileM.map(([x, y, b0, t]) => [x, y, b0, t, 0.22, 2]), ...colM];
   if (cols.length) {
     const cyl = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).translate(0, 0.5, 0); // caps are never seen
-    for (const [kind, mat] of [[2, dark], [0, concrete], [1, steel]]) {
+    // columns get their own concrete: the decks' double-sided shadow setting would need an extra depth shader here
+    const colConcrete = landShader(lam({ color: 0xb4afa6 }), "bridgeConcrete", 1);
+    for (const [kind, mat] of [[2, dark], [0, colConcrete], [1, steel]]) {
       const list = cols.filter((c) => c[5] === kind);
       if (!list.length) continue;
       const im = new THREE.InstancedMesh(cyl, mat, list.length);
@@ -4481,7 +4483,10 @@ async function warmUp() {
   const has = (t) => { const i = t.r * TL.cols + t.c; return TR.offsets[i + 1] - TR.offsets[i] > 50; };
   const farm = new THREE.Vector3(S.sites.farm[0], 0, -S.sites.farm[1]);
   const wt = tiles.filter(has).sort((a, b) => a.center.distanceTo(farm) - b.center.distanceTo(farm))[0];
-  if (wt) for (const lvl of [1, 2]) if (!wt.trees[lvl]) { wt.trees[lvl] = buildTrees(wt, lvl); scene.add(wt.trees[lvl]); wt.trees[lvl].visible = false; }
+  // ...plus the tiles over both gardens, whose orchards add fruit and their own shadow variants
+  const inTile = (t, [x, y]) => x >= E.xmin + t.c * TW && x < E.xmin + (t.c + 1) * TW && y <= E.ymax - t.r * TH && y > E.ymax - (t.r + 1) * TH;
+  const gardenTiles = ["farm", "chadwick"].map((k) => S.sites[k] && tiles.find((t) => inTile(t, S.sites[k]))).filter(Boolean);
+  for (const t of new Set([wt, ...gardenTiles].filter(Boolean))) for (const lvl of [1, 2]) if (!t.trees[lvl]) { t.trees[lvl] = buildTrees(t, lvl); scene.add(t.trees[lvl]); t.trees[lvl].visible = false; }
   const ch = FAR.chunks.find((c) => !c.built);
   if (ch) { buildFarChunk(ch); ch.group.visible = false; }
   await Promise.all(STOPS.map((s, k) => buildPrints(k)));
@@ -4491,6 +4496,7 @@ async function warmUp() {
     if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
   });
   try { await Promise.race([renderer.compileAsync(scene, camera), new Promise((r) => setTimeout(r, 8000))]); } catch (e) { console.warn("compile", e); }
+  renderer.shadowMap.needsUpdate = true; // the shadow pass's depth programs too (crops etc.), or they compile on the first flight
   renderer.render(scene, camera);
   for (const o of flipped) o.visible = false;
   for (const o of culled) o.frustumCulled = true;
