@@ -2326,6 +2326,7 @@ for (const b of S.buildings) {
   g = g.index ? g.toNonIndexed() : g;
   g.computeVertexNormals();
   let roof = sliceGroup(g, 0), wall = sliceGroup(g, 1);
+  const nSide = wall.attributes.position.count; // the extruded sides; gables come after
   if (pitched) {
     const pr = pitchedRoof(b.r, b.ra, rr, b.rk, minG - 1 + h - rr,
       (x, y) => [a[1] + ((x - bb[0]) / (bb[2] - bb[0])) * (a[3] - a[1]), a[2] + ((y - bb[1]) / (bb[3] - bb[1])) * (a[4] - a[2])]);
@@ -2334,15 +2335,20 @@ for (const b of S.buildings) {
   }
   // walls: a light concrete tone, darker toward the ground (soft contact shadow)
   const tone = b.k === "farm" ? new THREE.Color(0x8a7660).lerp(new THREE.Color(b.c ? `rgb(${b.c[0]},${b.c[1]},${b.c[2]})` : 0x8a7660), 0.25)
-    : b.c ? new THREE.Color(b.c[0] / 255, b.c[1] / 255, b.c[2] / 255).lerp(new THREE.Color(0xc9c2b5), 0.55) : new THREE.Color(0xc9c2b5);
-  const wp = wall.attributes.position, col = new Float32Array(wp.count * 3);
+    : b.c ? new THREE.Color().setRGB(b.c[0] / 255, b.c[1] / 255, b.c[2] / 255, THREE.SRGBColorSpace).lerp(new THREE.Color(0xc9c2b5), 0.72) : new THREE.Color(0xc9c2b5);
+  const wp = wall.attributes.position, col = new Float32Array(wp.count * 3), ah = new Float32Array(wp.count * 2);
+  const wallTop = minG - 1 + h - rr;
   for (let k = 0; k < wp.count; k++) {
+    // farm siding keeps its darker foot; other walls get theirs in the facade shader, from the ground at each corner
     const f = THREE.MathUtils.clamp((wp.getY(k) - (minG - 1)) / Math.max(4, h), 0, 1);
-    const s = 0.5 + 0.5 * Math.sqrt(f);
+    const s = b.k === "farm" ? 0.5 + 0.5 * Math.sqrt(f) : 1;
     col[k * 3] = tone.r * s; col[k * 3 + 1] = tone.g * s; col[k * 3 + 2] = tone.b * s;
+    const y = wp.getY(k);
+    ah[k * 2] = k < nSide ? wallTop - y : -1; ah[k * 2 + 1] = y - groundAt(wp.getX(k), -wp.getZ(k));
   }
   wall.setAttribute("color", new THREE.BufferAttribute(col, 3));
-  wall.setAttribute("aSeed", new THREE.BufferAttribute(new Float32Array(wp.count).fill(0.05 + 0.95 * hash01(b.r[0][0] * 0.37, b.r[0][1] * 0.53)), 1));
+  wall.setAttribute("aH", new THREE.BufferAttribute(ah, 2));
+  wall.setAttribute("aSeed", new THREE.BufferAttribute(new Float32Array(wp.count).fill(0.05 + 0.9 * hash01(b.r[0][0] * 0.37, b.r[0][1] * 0.53)), 1));
   wall.setAttribute("aBase", new THREE.BufferAttribute(new Float32Array(wp.count).fill(sumG / b.r.length), 1));
   if (b.k === "farm") farmWalls.push(wall); else wallGeos.push(wall);
   if (a && roofGeos[a[0]]) roofGeos[a[0]].push(roof); else plainRoofs.push(roof);
@@ -2376,54 +2382,69 @@ function addWindows(mat, key) {
   mat.onBeforeCompile = (sh) => {
     base(sh);
     sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float aSeed;\nvarying float vSeed;\nattribute float aBase;\nvarying float vBase;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSeed = aSeed;\nvBase = aBase;");
+      .replace("#include <common>", "#include <common>\nattribute float aSeed;\nvarying float vSeed;\nattribute float aBase;\nvarying float vBase;\nattribute vec2 aH;\nvarying vec2 vH;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSeed = aSeed;\nvBase = aBase;\nvH = aH;");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying float vSeed;\nvarying float vBase;")
+      .replace("#include <common>", `#include <common>
+varying float vSeed;
+varying float vBase;
+varying vec2 vH;
+// share of a pixel footprint [x - w/2, x + w/2] (period 1) that falls inside [a, b]: an antialiased stripe
+float pulse(float x, float w, float a, float b) {
+  w = max(w, 1e-3);
+  float f = fract(x), x0 = f - 0.5 * w, x1 = f + 0.5 * w;
+  return clamp(((floor(x1) - floor(x0)) * (b - a) + clamp(fract(x1), a, b) - clamp(fract(x0), a, b)) / w, 0.0, 1.0);
+}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
       {
+        // vH.x: metres below this wall's top (-1 on gables: no openings); vH.y: metres above the ground at that corner.
+        // Floors count from the building's own ground (vBase), the ground floor is taller, nothing opens below the ground
+        // or into the eave band; fine stripes fade to their average once they're under a pixel (no moire when orbiting)
         vec3 wn = normalize(vWNrm);
-        float yb = vWPos.y - vBase; // height above this building's own ground
-        // a negative seed marks a house: lap siding, a few separate windows, one or two storeys
-        float house = step(vSeed, -0.001);
-        float sd = house > 0.5 ? -vSeed : vSeed > 0.0 ? vSeed : hash3(floor(vec3(vWPos.x, 0.0, vWPos.z) / 30.0));
+        float yb = vWPos.y - vBase;
+        float house = step(vSeed, -0.001), sv = abs(vSeed), sd = fract(sv);
+        float shop = (1.0 - house) * step(0.5, floor(sv));
         float along = abs(wn.x) > abs(wn.z) ? vWPos.z : vWPos.x;
         float floorH = house > 0.5 ? mix(2.8, 3.1, fract(sd * 7.3)) : mix(3.4, 4.1, fract(sd * 7.3));
         float bay = house > 0.5 ? mix(3.4, 5.6, fract(sd * 13.7)) : mix(2.1, 3.6, fract(sd * 13.7));
         float kind = house > 0.5 ? 0.2 : fract(sd * 3.1);   // < .45 grid, < .75 ribbon, else tall slits
         float wx = house > 0.5 ? mix(0.24, 0.4, fract(sd * 5.9)) : kind < 0.45 ? mix(0.5, 0.72, fract(sd * 5.9)) : kind < 0.75 ? 0.92 : 0.26;
         float wy0 = house > 0.5 ? 0.3 : kind < 0.75 ? 0.32 : 0.16, wy1 = house > 0.5 ? 0.74 : kind < 0.75 ? 0.8 : 0.88;
-        // lap siding or stucco texture on houses
-        diffuseColor.rgb *= mix(1.0, 1.0 - 0.07 * smoothstep(0.78, 1.0, fract(vWPos.y / 0.21)) * step(0.5, fract(sd * 17.0)), house);
-        float fy = fract(yb / floorH), fx = fract(along / bay);
-        vec2 cell = vec2(floor(along / bay), floor(yb / floorH));
-        float below = step(yb, 0.05); // no windows below the ground line
-        float hx = abs(fx - 0.5) * 2.0, inX = 1.0 - step(wx, hx);
-        float inY = step(wy0, fy) * step(fy, wy1);
-        float aboveGround = smoothstep(0.0, 1.0, vColor.r * 3.0 - 0.6);
-        float win = inX * inY * (1.0 - below);
-        // houses: not every bay has a window
-        float skipW = mix(1.0, step(0.3, hash3(vec3(cell, sd * 31.0))), house);
-        win *= skipW; inX *= skipW;
-        // frame: a thin pale border just inside each opening
-        float fwX = wx - 0.06 * (1.0 / bay) * 2.0, edgeX = step(fwX, hx) * inX;
-        float edgeY = (step(wy0, fy) - step(wy0 + 0.035, fy) + step(wy1 - 0.035, fy) - step(wy1, fy)) * inX;
-        float frame = clamp(edgeX * inY + edgeY, 0.0, 1.0);
-        // glass: dark, picking up more sky at grazing angles; a few windows have blinds drawn
+        float GF = house > 0.5 ? floorH : mix(4.2, 4.9, fract(sd * 5.1));
+        float fyr = yb < GF ? yb / GF : 1.0 + (yb - GF) / floorH;
+        float gfRow = step(0.0, fyr) * (1.0 - step(1.0, fyr)), sf = shop * gfRow;
+        wx = mix(wx, 0.92, sf); wy0 = mix(wy0, 0.05, sf); wy1 = mix(wy1, 0.72, sf);
+        float rowH = mix(floorH, GF, gfRow), u = along / bay, fy = fract(fyr);
+        vec2 cell = vec2(floor(u), floor(fyr));
+        float fu = fwidth(u), fv = fwidth(fyr);
+        float fadeU = smoothstep(0.5, 1.0, fu), fadeV = smoothstep(0.5, 1.0, fv), fadeC = max(fadeU, fadeV);
+        float m = step(mix(0.9, 0.3, house), vH.x - (wy1 - fy) * rowH) * step(0.0, vH.x) * smoothstep(0.2, 0.7, vH.y);
+        m *= mix(1.0, mix(step(0.3, hash3(vec3(cell, sd * 31.0))), 0.7, fadeC), house);
+        float fr = 0.06 / bay;
+        float xo = mix(pulse(u, fu, 0.5 - 0.5 * wx, 0.5 + 0.5 * wx), wx, fadeU);
+        float xi = mix(pulse(u, fu, 0.5 - 0.5 * wx + fr, 0.5 + 0.5 * wx - fr), wx - 2.0 * fr, fadeU);
+        float yo = mix(pulse(fyr, fv, wy0, wy1), wy1 - wy0, fadeV);
+        float yi = mix(pulse(fyr, fv, wy0 + 0.035, wy1 - 0.035), wy1 - wy0 - 0.07, fadeV);
+        float outer = xo * yo * m, glassA = xi * yi * m, frameA = max(outer - glassA, 0.0);
+        float joint = mix(pulse(fyr, fv, 0.008, 0.032), 0.024, fadeV) + mix(pulse(u, fu, 0.492, 0.508), 0.016, fadeU) * step(0.75, kind);
+        float streak = mix(vnoise(vec3(along * 1.7, vWPos.y * 0.12, sd * 9.0)), 0.5, smoothstep(0.3, 0.8, fwidth(along * 1.7)));
+        float sill = step(fy, wy0) * smoothstep(wy0 - 0.25, wy0, fy) * (1.0 - smoothstep(0.05, 0.2, fv));
+        float lap = mix(smoothstep(0.78, 1.0, fract(vWPos.y / 0.21)), 0.11, smoothstep(0.2, 0.5, fwidth(vWPos.y / 0.21)));
+        diffuseColor.rgb *= (1.0 - 0.1 * joint) * mix(0.9, 1.04, streak) * (1.0 - 0.08 * sill) * (1.0 - 0.07 * lap * step(0.5, fract(sd * 17.0)) * house);
+        diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 1.6, vH.y)) * mix(0.9, 1.0, smoothstep(0.0, 6.0, vH.y)); // splash and contact shade at the foot
+        float cw = max(fwidth(vH.x), 1e-3);
+        diffuseColor.rgb *= 1.0 + 0.1 * (1.0 - house) * clamp((0.25 - vH.x) / cw + 0.5, 0.0, 1.0) * clamp(vH.x / cw + 0.5, 0.0, 1.0); // a lit coping line
         vec3 v = normalize(cameraPosition - vWPos);
         float fres = pow(1.0 - max(dot(wn, v), 0.0), 3.0);
-        float blinds = step(0.78, hash3(vec3(cell, sd * 91.0)));
-        vec3 sky = mix(vec3(0.42, 0.52, 0.62), vec3(0.75, 0.8, 0.86), smoothstep(0.3, 0.9, fy));
-        vec3 glass = mix(vec3(0.05, 0.065, 0.08), sky, 0.18 + 0.7 * fres);
-        glass = mix(glass, vec3(0.62, 0.6, 0.55), blinds * 0.75 * smoothstep(0.45, 0.95, fy));
-        // the wall: panel joints at each floor and bay, rain streaks below the sills, a darker base
-        float joint = (1.0 - smoothstep(0.0, 0.012, abs(fy - 0.02))) + (1.0 - smoothstep(0.0, 0.008, abs(fx - 0.5)) ) * step(0.75, kind);
-        float streak = vnoise(vec3(along * 1.7, vWPos.y * 0.12, sd * 9.0));
-        diffuseColor.rgb *= 1.0 - 0.1 * joint;
-        diffuseColor.rgb *= mix(0.9, 1.04, streak) * mix(1.0, 0.92, (1.0 - inY) * step(fy, wy0) * smoothstep(wy0 - 0.25, wy0, fy));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.86, 0.84) * diffuseColor.rgb * 1.6, frame * 0.6);
-        diffuseColor.rgb = mix(diffuseColor.rgb, glass, win * (1.0 - frame) * 0.92 * aboveGround);
-        diffuseColor.rgb *= mix(0.78, 1.0, smoothstep(0.0, 0.9, vColor.r * 3.0 - 0.3));
+        vec3 sky = mix(vec3(0.42, 0.52, 0.62), vec3(0.75, 0.8, 0.86), mix(smoothstep(0.3, 0.9, clamp(fy, wy0, wy1)), 0.6, fadeV));
+        vec3 glass = mix(vec3(0.05, 0.065, 0.08) * mix(1.0, 0.6, sf), sky, (0.18 + 0.7 * fres) * mix(1.0, 0.7, sf));
+        float blinds = mix(step(0.78, hash3(vec3(cell, sd * 91.0))), 0.22, fadeC) * (1.0 - sf);
+        glass = mix(glass, vec3(0.62, 0.6, 0.55), blinds * 0.75 * mix(smoothstep(0.45, 0.95, fy), 0.5, fadeV));
+        vec3 wall = diffuseColor.rgb, frameC = mix(wall, vec3(0.86, 0.86, 0.84) * wall * 1.6, 0.6);
+        diffuseColor.rgb = wall * (1.0 - outer) + frameC * frameA + mix(wall, glass, 0.92) * glassA;
+        float h4 = fract(sd * 23.0);
+        vec3 aw = h4 < 0.25 ? vec3(0.32, 0.05, 0.04) : h4 < 0.5 ? vec3(0.05, 0.14, 0.09) : h4 < 0.75 ? vec3(0.04, 0.07, 0.17) : vec3(0.42, 0.36, 0.27);
+        diffuseColor.rgb = mix(diffuseColor.rgb, aw, 0.85 * mix(pulse(fyr, fv, 0.76, 0.9), 0.14, fadeV) * sf * step(0.0, vH.x)); // shop awnings
       }`);
   };
   mat.customProgramCacheKey = () => key + "-facades";
@@ -2450,6 +2471,7 @@ addMerged(wallGeos, wallMat);
       vec3 wn = normalize(vWNrm);
       float along = abs(wn.x) > abs(wn.z) ? vWPos.z : vWPos.x;
       float batten = 1.0 - smoothstep(0.0, 0.035, abs(fract(along / 0.32) - 0.5) - 0.44);
+      batten = mix(batten, 0.91, smoothstep(0.15, 0.4, fwidth(along / 0.32))); // under a pixel: its average, no moire
       float grain = vnoise(vec3(along * 3.0, vWPos.y * 0.4, 0.0)) * 0.5 + vnoise(vec3(along * 0.7, vWPos.y * 2.0, 1.0)) * 0.5;
       diffuseColor.rgb *= mix(0.86, 1.08, grain) * mix(1.0, 0.72, batten);`); };
   farmMat.customProgramCacheKey = () => "farmWalls-boards";
@@ -2767,7 +2789,7 @@ async function buildStructures() {
         // weathered planks, laid across the deck
         float pl = fract((vWPos.x * 0.6 + vWPos.z * 0.8) / 0.28);
         float grain = vnoise(vec3(vWPos.x * 0.9, vWPos.z * 0.9, 3.0)) * 0.6 + vnoise(vWPos * 3.1) * 0.4;
-        diffuseColor.rgb *= mix(0.78, 1.08, grain) * (1.0 - 0.22 * smoothstep(0.86, 1.0, pl));
+        diffuseColor.rgb *= mix(0.78, 1.08, grain) * (1.0 - 0.22 * mix(smoothstep(0.86, 1.0, pl), 0.07, smoothstep(0.2, 0.5, fwidth((vWPos.x * 0.6 + vWPos.z * 0.8) / 0.28))));
       }`); };
     wood.customProgramCacheKey = () => "pierDeck-planks";
   }
@@ -2979,17 +3001,17 @@ async function loadCity() {
   const CELL = 2000, cellOf = (x, y) => Math.floor((x - C.xmin) / CELL) + "," + Math.floor((C.ymax - y) / CELL);
   const getB = (m, k, mk0) => { let v = m.get(k); if (!v) m.set(k, v = mk0()); return v; };
   const wallB = new Map(), plainB = new Map(), loB = (CJ.lo || []).map(() => new Map());
-  let wp, wc, ws, wb;                                    // walls (this building's cell)
+  let wp, wc, ws, wb, wh;                                // walls (this building's cell)
+  // facade palette: about 75% neutrals, a few brick, sage, slate and ochre buildings
+  const WALL_TONES = [0xf0eee8, 0xf0eee8, 0xf0eee8, 0xe7dcc6, 0xe7dcc6, 0xe7dcc6, 0xe9e4d8, 0xd2c6b0, 0xd2c6b0, 0xc9c2b5, 0xb7b1a6, 0xb7b1a6, 0x9b5a45, 0xa3ad97, 0x8996a2, 0xd6b27f];
   let plain;                                             // roofs with no photo: their mean colour (+ windowless strips)
   const hi = (CJ.hi || []).map(() => ({ p: [], uv: [] })); // the same roofs again on the 0.24 m pages, a hair higher
   const col = new THREE.Color(), wallTone = new THREE.Color(0xd9d1c4), wcol = new THREE.Color();
-  const wallQuad = (a, c, lo_, hi_, tone, seed, base) => {
+  // a wall panel; aH = (metres below the wall top, metres above the ground at that corner), in wp's vertex order
+  const wallQuad = (a, c, lo_, hi_, tone, seed, ga, gc, base) => {
     wp.push(a.x, lo_, -a.y, c.x, lo_, -c.y, c.x, hi_, -c.y, a.x, lo_, -a.y, c.x, hi_, -c.y, a.x, hi_, -a.y);
-    for (let k = 0; k < 6; k++) wb.push(base);
-    const d = 0.55;
-    wc.push(tone.r * d, tone.g * d, tone.b * d, tone.r * d, tone.g * d, tone.b * d, tone.r, tone.g, tone.b,
-            tone.r * d, tone.g * d, tone.b * d, tone.r, tone.g, tone.b, tone.r, tone.g, tone.b);
-    for (let k = 0; k < 6; k++) ws.push(seed);
+    wh.push(hi_ - lo_, lo_ - ga, hi_ - lo_, lo_ - gc, 0, hi_ - gc, hi_ - lo_, lo_ - ga, 0, hi_ - gc, 0, hi_ - ga);
+    for (let k = 0; k < 6; k++) { wb.push(base); wc.push(tone.r, tone.g, tone.b); ws.push(seed); }
   };
   const U = CJ.u || [];                                  // use codes (tools/city_use.py): 2 canopy, 3 tank, 4 lifeguard tower, 5 not there, 6 carport
   const cityPosts = [];                                  // [x, y, ground, top]: canopy posts
@@ -3031,17 +3053,19 @@ async function loadCity() {
     for (let k = 0; k < n; k++) pts.push(new THREE.Vector2(b[2 + 2 * k] / 2, b[3 + 2 * k] / 2));
     if (THREE.ShapeUtils.isClockWise(pts)) pts = pts.reverse();
     let key; { let mx = 0, my = 0; for (const q of pts) { mx += q.x; my += q.y; } key = cellOf(mx / pts.length, my / pts.length); }
-    ({ p: wp, c: wc, s: ws, b: wb } = getB(wallB, key, () => ({ p: [], c: [], s: [], b: [] })));
+    ({ p: wp, c: wc, s: ws, b: wb, h: wh } = getB(wallB, key, () => ({ p: [], c: [], s: [], b: [], h: [] })));
     plain = getB(plainB, key, () => ({ p: [], c: [] }));
     let minG = Infinity, sumG = 0;
-    for (const q of pts) { const g0 = ctxAt(q.x, q.y) - RING_DROP; minG = Math.min(minG, g0); sumG += g0; }
+    const gs = pts.map((q) => ctxAt(q.x, q.y) - RING_DROP); // the ground at each corner
+    for (const g0 of gs) { minG = Math.min(minG, g0); sumG += g0; }
+    let deck = null;
     let meanG = sumG / pts.length, lo_ = minG - 2;
     {
       let cx = 0, cy = 0; for (const q of pts) { cx += q.x; cy += q.y; } cx /= pts.length; cy /= pts.length;
       const segD = (x, y, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], t = THREE.MathUtils.clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1); return Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t); };
       const onPier = (p) => (p.ring ? inRing(cx, cy, p.ring) : meanG < 1.5 && p.line.some((a, k) => k < p.line.length - 1 && segD(cx, cy, a, p.line[k + 1]) < p.w / 2 + 22));
       const pier = STRUCT.piers.find(onPier);
-      if (pier) { meanG = pier.deck; lo_ = pier.deck - 0.4; } // on the wharf: stand on its deck, not in the water
+      if (pier) { meanG = pier.deck; lo_ = pier.deck - 0.4; deck = pier.deck; gs.fill(deck); } // on the wharf: stand on its deck, not in the water
     }
     const top = meanG + h;
     if (use === 4) { lifeguardTower(pts, minG, top); continue; }
@@ -3055,8 +3079,8 @@ async function loadCity() {
     const house = rk > 0 || (area < 260 && h < 9);
     const hs = hash01(pts[0].x * 0.31, pts[0].y * 0.47);
     if (house) wcol.setHex(HOUSE_TONES[Math.floor(hs * HOUSE_TONES.length)], THREE.SRGBColorSpace);
-    else wcol.copy(col).lerp(wallTone, 0.6);
-    const seed = house ? -(0.05 + 0.95 * hs) : 0.05 + 0.95 * hs; // negative = house walls (see addWindows)
+    else wcol.setHex(WALL_TONES[Math.floor(hash01(pts[0].x * 0.71 + 3.1, pts[0].y * 0.29 - 1.7) * WALL_TONES.length)], THREE.SRGBColorSpace);
+    const seed = house ? -(0.05 + 0.9 * hs) : 0.05 + 0.9 * hs; // negative = house walls; +1 would mark a shop (see addWindows)
     if (open) {
       const under = top - 0.35, gap = use === 6 ? 3.5 : 6;
       for (let k = 0; k < n; k++) {
@@ -3067,7 +3091,7 @@ async function loadCity() {
     } else if (use === 3) {
       tankCol.copy(col).lerp(wallTone, 0.35);
       for (let k = 0; k < n; k++) plainQuad(pts[k], pts[(k + 1) % n], lo_, eave, tankCol);
-    } else for (let k = 0; k < n; k++) wallQuad(pts[k], pts[(k + 1) % n], lo_, eave, wcol, seed, meanG);
+    } else for (let k = 0; k < n; k++) wallQuad(pts[k], pts[(k + 1) % n], lo_, eave, wcol, seed, gs[k], gs[(k + 1) % n], meanG);
     // the roof surface, as triangles in map coordinates
     let tris; // flat list of [x, y(height), z, mapX, mapY]
     if (rk) {
@@ -3079,6 +3103,7 @@ async function loadCity() {
         const G = pr.gable.attributes.position.array;
         for (let k = 0; k < G.length; k += 3) {
           wp.push(G[k], G[k + 1], G[k + 2]); wc.push(wcol.r, wcol.g, wcol.b); ws.push(seed); wb.push(meanG);
+          wh.push(-1, G[k + 1] - (deck !== null ? deck : ctxAt(G[k], -G[k + 2]) - RING_DROP)); // gables: no openings
         }
         pr.gable.dispose();
       }
@@ -3111,7 +3136,7 @@ async function loadCity() {
   };
   // walls face outward (CCW footprints): one-sided halves their raster work. Roofs stay two-sided (pitched-roof winding varies)
   const wm = addWindows(landShader(lam({ vertexColors: true }), "cityWalls", 1), "cityWalls-windows");
-  for (const W of wallB.values()) if (W.p.length) mk([["position", W.p, 3], ["color", W.c, 3], ["aSeed", W.s, 1], ["aBase", W.b, 1]], wm);
+  for (const W of wallB.values()) if (W.p.length) mk([["position", W.p, 3], ["color", W.c, 3], ["aSeed", W.s, 1], ["aBase", W.b, 1], ["aH", W.h, 2]], wm);
   const pm = landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityRoofs", 1, 0, { photo: 1 });
   for (const P of plainB.values()) if (P.p.length) mk([["position", P.p, 3], ["color", P.c, 3]], pm);
   loB.forEach((M, k) => {
