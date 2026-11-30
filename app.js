@@ -55,7 +55,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261129a"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261129b"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
@@ -102,7 +102,10 @@ const toWorld = (x, y, lift = 0) => new THREE.Vector3(x, groundY(x, y) + lift, -
 const siteXY = (key) => (Array.isArray(key) ? key : S.sites[key]);
 
 // ---------------------------------------------------------------- renderer, sky, light
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" });
+// Log depth costs every fragment early-Z (and Apple's hidden-surface removal); without it the near plane follows the
+// camera's height instead (frame()). ?ld=1 / ?ld=0 picks one.
+const LOGZ = new URLSearchParams(location.search).get("ld") === "1";
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: LOGZ, powerPreference: "high-performance" });
 // resolution: set once (1.25x on Retina, see QUALITY), checked in the first seconds of the walk (calibrate), then fixed
 // 1.25x on Retina screens: still sharp with antialiasing, and it keeps the redwood stops at 60 fps (1.5x held
 // them near 45). A 1080p projector is 1x anyway. ?pr=1.5 forces a value (for stills).
@@ -153,7 +156,7 @@ function makeSky() {
   u.sunPosition.value.copy(sunDir);
   return sky;
 }
-scene.add(makeSky());
+const skyMesh = makeSky(); skyMesh.renderOrder = 10; scene.add(skyMesh); // after every opaque thing: hidden sky is skipped
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
@@ -379,6 +382,39 @@ function heightNormal(f, x, y, e = 2) {
   return new THREE.Vector3(-hx, 1, hy).normalize();
 }
 const SEG = PHONE ? 66 : 128;
+// Coarser index buffers for the campus tiles' grid (one set shared by every tile: same grid, same vertices).
+// Inside, cells of s x s; along the tile's own border every vertex is kept, so a neighbour drawn at any level meets
+// it vertex for vertex: no cracks. Far tiles drew ~1 triangle per pixel (2.8M at Chadwick) for ground that's smooth.
+const TILE_IDX = {};
+function tileIndex(g, s) {
+  const W = g.parameters.widthSegments, H = g.parameters.heightSegments, key = W + "x" + H + "/" + s;
+  if (TILE_IDX[key]) return TILE_IDX[key];
+  const W1 = W + 1, V = (i, j) => j * W1 + i;
+  const turn = (a, b, c) => { const ai = a % W1, aj = (a / W1) | 0, bi = b % W1, bj = (b / W1) | 0, ci = c % W1, cj = (c / W1) | 0;
+    return (bi - ai) * (cj - aj) - (bj - aj) * (ci - ai); };
+  const ref = g.index.array, sgn = Math.sign(turn(ref[0], ref[1], ref[2])); // the plane's own front-facing turn
+  const out = [];
+  const tri = (a, b, c) => { const t = turn(a, b, c); if (!t) return; if (Math.sign(t) === sgn) out.push(a, b, c); else out.push(a, c, b); };
+  const fine = (x0, x1, y0, y1) => { for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) { tri(V(i, j), V(i, j + 1), V(i + 1, j)); tri(V(i, j + 1), V(i + 1, j + 1), V(i + 1, j)); } };
+  const lines = (n) => { const l = []; for (let v = 0; v < n; v += s) l.push(v); l.push(n); return l; };
+  const xs = lines(W), ys = lines(H);
+  for (let b = 0; b < ys.length - 1; b++) for (let a = 0; a < xs.length - 1; a++) {
+    const x0 = xs[a], x1 = xs[a + 1], y0 = ys[b], y1 = ys[b + 1];
+    const fT = y0 === 0, fB = y1 === H, fL = x0 === 0, fR = x1 === W;
+    // the cell's outline: its corners, plus every vertex along an edge that is the tile's border
+    const loop = [];
+    for (let i = x0; i < x1; i++) if (i === x0 || fT) loop.push(V(i, y0));
+    for (let j = y0; j < y1; j++) if (j === y0 || fR) loop.push(V(x1, j));
+    for (let i = x1; i > x0; i--) if (i === x1 || fB) loop.push(V(i, y1));
+    for (let j = y1; j > y0; j--) if (j === y1 || fL) loop.push(V(x0, j));
+    // fan from a corner whose two edges are both coarse (the cell is convex, so the fan covers it exactly)
+    const root = [[V(x0, y0), !fT && !fL], [V(x1, y0), !fT && !fR], [V(x1, y1), !fB && !fR], [V(x0, y1), !fB && !fL]].find((c) => c[1]);
+    if (!root) { fine(x0, x1, y0, y1); continue; }
+    const r = loop.indexOf(root[0]), n = loop.length;
+    for (let k = 1; k < n - 1; k++) tri(loop[r], loop[(r + k) % n], loop[(r + k + 1) % n]);
+  }
+  return (TILE_IDX[key] = new THREE.BufferAttribute(W1 * (H + 1) < 65536 ? new Uint16Array(out) : new Uint32Array(out), 1));
+}
 const tiles = [];
 for (let r = 0; r < TL.rows; r++) {
   for (let c = 0; c < TL.cols; c++) {
@@ -413,7 +449,7 @@ for (let r = 0; r < TL.rows; r++) {
     mesh.castShadow = false; mesh.receiveShadow = !PHONE;
     scene.add(mesh);
     const cx = x0 + TW / 2, cy = y1 - TH / 2;
-    tiles.push({ r, c, mesh, mat, baseMap: map, tex: {}, loading: {}, target: 0, px: 0, surfGeo: g, groundGeo: gg, trees: {}, treeLvl: 0,
+    tiles.push({ r, c, mesh, mat, baseMap: map, tex: {}, loading: {}, target: 0, px: 0, surfGeo: g, groundGeo: gg, idx1: g.index, gStep: 1, trees: {}, treeLvl: 0,
       center: new THREE.Vector3(cx, surfAt(cx, cy), -cy), radius: Math.hypot(TW, TH) / 2 + 30 });
   }
 }
@@ -986,7 +1022,7 @@ function updateFar() {
     sph.set(ch.center, FAR.size * 0.75);
     const want = d < FAR.radius && frustum.intersectsSphere(sph);
     if (want && !ch.built) near.push([d, ch]);
-    if (ch.group) ch.group.visible = want;
+    if (ch.group) ch.group.visible = d < FAR.radius; // three.js culls each mesh per frame; want only orders builds
   }
   near.sort((a, b) => a[0] - b[0]);
   for (const [, ch] of near) { if (built++ >= FAR.perUpdate) break; buildFarChunk(ch); ch.group.visible = true; }
@@ -1100,11 +1136,17 @@ function applyTile(t) {
   }
 }
 const frustum = new THREE.Frustum(), pmat = new THREE.Matrix4(), sph = new THREE.Sphere();
-function updateLOD() {
+let VIEW_H = 1; // stage height in CSS px, set by resize()
+// device pixels per metre at 1 m: follows calibrate()'s setPixelRatio on its own
+const lodK = () => (VIEW_H * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+function updateFrustum() {
   camera.updateMatrixWorld();
   pmat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   frustum.setFromProjectionMatrix(pmat);
-  const k = (stage.clientHeight * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+}
+function updateLOD() {
+  updateFrustum();
+  const k = lodK();
   for (const t of tiles) {
     sph.set(t.center, t.radius);
     const vis = frustum.intersectsSphere(sph);
@@ -1112,6 +1154,10 @@ function updateLOD() {
     const pxD = (TW * k) / d;
     t.px = vis ? pxD : 0;            // trees, fades and upload priority use it
     t.rank = vis ? pxD : pxD * 0.5;  // off-screen tiles keep a photo by distance, at half weight
+    // mesh detail: once a grid cell is under ~1.5 px (3 px), draw from every 4th (2nd) vertex; borders stay whole
+    const cell = pxD / SEG, st = t.gStep;
+    const gs = cell < (st === 4 ? 1.7 : 1.5) ? 4 : cell < (st >= 2 ? 3.4 : 3) ? 2 : 1;
+    if (gs !== st) { t.gStep = gs; t.mesh.geometry.setIndex(gs === 1 ? t.idx1 : tileIndex(t.mesh.geometry, gs)); }
   }
   // on-screen tiles claim the budget first; nearby off-screen tiles keep photos only with what is left
   const order = [...tiles].sort((a, b) => (b.px > 0) - (a.px > 0) || b.rank - a.rank);
@@ -1128,7 +1174,7 @@ function updateLOD() {
     applyTile(t);
   }
   pump();
-  qtUpdate(k);
+  qtStream();
   updateCityRoofs(k);
   updateFar();
   // 3D trees for the nearest tiles; farther tiles keep the canopy surface.
@@ -1485,19 +1531,33 @@ function qtGeometry(n) {
   // levels 1-4 draw a window of their level-1 photo: their UVs point into it directly (no texture copies: copying a
   // texture in three.js marks its 4096 px image for a fresh upload, a 100+ ms hitch)
   const k = n.L >= 5 ? 1 : 2 ** (n.L - 1), ci = n.L >= 5 ? 0 : n.c % k, ri = n.L >= 5 ? 0 : n.r % k;
+  const dp = new Uint8Array(N * N); // vertices deep under the campus model: cells with all four are never seen
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = n.x0 + i * sp, y = n.y1 - j * sp;
+    dp[j * N + i] = x > E.xmin + inset && x < E.xmax - inset && y > E.ymin + inset && y < E.ymax - inset ? 1 : 0;
     push(x, y, hAt(x, y), (ci + i / s) / k, (k - 1 - ri + 1 - j / s) / k);
   }
   for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
     const a = j * N + i, b = a + 1, c = a + N, d = c + 1;
+    if (dp[a] && dp[b] && dp[c] && dp[d]) continue;
     idx.push(a, c, b, b, c, d);
   }
-  // skirts: each edge dropped straight down, so a coarser neighbour's gap is covered with this node's own photo
+  // skirts: each edge dropped straight down, so a coarser neighbour's gap is covered with this node's own photo.
+  // Sized per edge from the terrain: how far a coarser neighbour's straight edge (1-4 levels up) can sit from this one.
+  // The 4 m lidar puts 15-30 m bluffs and levees inside one cell; a fixed 6 m skirt let the sea show through cliffs.
+  const skDepth = (list) => {
+    let err = 0;
+    for (const st of [1, 2, 4, 8]) for (let q = st; q < list.length - st; q++) {
+      const h = pos[list[q] * 3 + 1];
+      err = Math.max(err, Math.abs(h - (pos[list[q - st] * 3 + 1] + pos[list[q + st] * 3 + 1]) / 2));
+    }
+    return Math.max(skirt, Math.min(err * 1.3 + 2, 90));
+  };
   const edge = (list) => {
+    const drop = skDepth(list);
     const base = pos.length / 3;
     for (const k of list) {
-      pos.push(pos[k * 3], pos[k * 3 + 1] - skirt, pos[k * 3 + 2]);
+      pos.push(pos[k * 3], pos[k * 3 + 1] - drop, pos[k * 3 + 2]);
       nor.push(nor[k * 3], nor[k * 3 + 1], nor[k * 3 + 2]);
       uv.push(uv[k * 2], uv[k * 2 + 1]);
     }
@@ -1604,9 +1664,9 @@ function qtEvict() {
   }
 }
 const qtV = new THREE.Vector3();
-function qtUpdate(k) {
+// which nodes draw: every frame, against this frame's view (a turn never shows ground picked for the last view)
+function qtSelect(k) {
   if (!QT.roots.length) return;
-  QT.stamp++;
   for (const m of QT.drawn) m.visible = false;
   QT.drawn.length = 0;
   const cam = camera.position, now = performance.now();
@@ -1639,8 +1699,13 @@ function qtUpdate(k) {
     QT.drawn.push(m);
   };
   QT.roots.forEach(visit);
+}
+// loads and evictions: every 6th frame (one stamp per step, so qtPump's and qtEvict's windows keep their ~200 ms)
+function qtStream() {
+  if (!QT.roots.length) return;
   qtPump();
   qtEvict();
+  QT.stamp++;
 }
 
 // ---------------------------------------------------------------- surrounding land, ocean
@@ -1707,10 +1772,20 @@ setLoading("Adding the coast");
   og.rotateX(-Math.PI / 2);
   og.translate((O.xmin + O.xmax) / 2, 0, -(O.ymin + O.ymax) / 2);
   const op = og.attributes.position;
+  const deepV = new Uint8Array(op.count);
   for (let k = 0; k < op.count; k++) {
     const x = op.getX(k), y = -op.getZ(k);
     const deep = x > C.xmin + 400 && x < C.xmax - 400 && y > C.ymin + 400 && y < C.ymax - 400;
+    deepV[k] = deep ? 1 : 0;
     op.setY(k, deep ? outerAt(x, y) - 200 : outerAt(x, y) - 3);
+  }
+  { // triangles entirely under the 16 km ring are never seen: drop them (PlaneGeometry cells are a,b,d / b,c,d)
+    const src = og.index.array, keep = [];
+    for (let q = 0; q < src.length; q += 6) {
+      const a = src[q], b = src[q + 1], d = src[q + 2], c = src[q + 4];
+      if (!(deepV[a] && deepV[b] && deepV[c] && deepV[d])) for (let j = 0; j < 6; j++) keep.push(src[q + j]);
+    }
+    og.setIndex(keep);
   }
   og.computeVertexNormals();
   scene.add(new THREE.Mesh(og, landShader(lam({ map: outerTex }), "land", 0, 1, { photo: 1 })));
@@ -1811,9 +1886,66 @@ setLoading("Adding the coast");
     };
     seaMat.customProgramCacheKey = () => "sea-waves";
   }
-  const sea = new THREE.Mesh(new THREE.CircleGeometry(300000, 128), seaMat);
-  sea.rotation.x = -Math.PI / 2;
-  sea.position.y = SEA_Y;
+  // The sea goes only where it can show. Under dry land it ran its whole wave shader for nothing.
+  function seaGeometry() {
+    const P = [], I = [], PAD = 4; // PAD: overlaps hide T-junction cracks where cell sizes change
+    const quad = (x0, y0, x1, y1) => { // map metres (y north) -> world (x, 0, -y), facing up
+      const b = P.length / 3;
+      P.push(x0, 0, -y1, x0, 0, -y0, x1, 0, -y1, x1, 0, -y0);
+      I.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
+    };
+    // cells of a grid holding any height sample under `wet` (model metres), grown by one cell (bilinear reaches across)
+    const wetCells = (gx0, gy1, cs, nx, ny, wet, grids) => {
+      const low = new Uint8Array(nx * ny), out = new Uint8Array(nx * ny);
+      for (const [h, cols, rows, xmin, xmax, ymin, ymax] of grids) {
+        const cw = (xmax - xmin) / cols, ch = (ymax - ymin) / rows;
+        for (let r = 0; r < rows; r++) {
+          const j = Math.floor((gy1 - (ymax - (r + 0.5) * ch)) / cs);
+          if (j < 0 || j >= ny) continue;
+          for (let c = 0; c < cols; c++) {
+            if (h[r * cols + c] >= wet) continue;
+            const i = Math.floor((xmin + (c + 0.5) * cw - gx0) / cs);
+            if (i >= 0 && i < nx) low[j * nx + i] = 1;
+          }
+        }
+      }
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (low[j * nx + i])
+        for (let b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++)
+          for (let a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++) out[b * nx + a] = 1;
+      return out;
+    };
+    const CS = 125, OS = 1000; // 125 m = the ring's level-7 tile
+    const nx = (C.xmax - C.xmin) / CS, ny = (C.ymax - C.ymin) / CS, mx = (O.xmax - O.xmin) / OS, my = (O.ymax - O.ymin) / OS;
+    const whole = (v) => Math.abs(v - Math.round(v)) < 1e-6;
+    if (![nx, ny, mx, my, (C.xmin - O.xmin) / OS, (C.xmax - O.xmin) / OS, (O.ymax - C.ymax) / OS, (O.ymax - C.ymin) / OS].every(whole)) return null;
+    // 1) the 16 km ring: drawn RING_DROP under its model, 2 m of slack
+    const ring = [[ctxH, C.cols, C.rows, C.xmin, C.xmax, C.ymin, C.ymax]];
+    if (fineH) ring.push([fineH, FINE.cols, FINE.rows, FINE.xmin, FINE.xmax, FINE.ymin, FINE.ymax]);
+    const inner = wetCells(C.xmin, C.ymax, CS, nx, ny, SEA_Y + RING_DROP + 2, ring);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++)
+      if (inner[j * nx + i]) quad(C.xmin + i * CS, C.ymax - (j + 1) * CS, C.xmin + (i + 1) * CS, C.ymax - j * CS);
+    // 2) the outer ring (drawn 3 m under its model) in 1 km cells, leaving out the 16 km ring
+    const outer = wetCells(O.xmin, O.ymax, OS, mx, my, SEA_Y + 3 + 2, [[outerH, O.cols, O.rows, O.xmin, O.xmax, O.ymin, O.ymax]]);
+    for (let j = 0; j < my; j++) for (let i = 0; i < mx; i++) {
+      const x0 = O.xmin + i * OS, y1 = O.ymax - j * OS, cx = x0 + OS / 2, cy = y1 - OS / 2;
+      if (cx > C.xmin && cx < C.xmax && cy > C.ymin && cy < C.ymax) continue;
+      if (outer[j * mx + i]) quad(x0 - PAD, y1 - OS - PAD, x0 + OS + PAD, y1 + PAD);
+    }
+    // 3) open water past the outer ring, out to the horizon
+    const R = 300000;
+    quad(-R, -R, R, O.ymin + PAD); quad(-R, O.ymax - PAD, R, R);
+    quad(-R, O.ymin, O.xmin + PAD, O.ymax); quad(O.xmax - PAD, O.ymin, R, O.ymax);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+    const nrm = new Float32Array(P.length); for (let k = 1; k < nrm.length; k += 3) nrm[k] = 1;
+    g.setAttribute("normal", new THREE.BufferAttribute(nrm, 3));
+    g.setIndex(I);
+    return g;
+  }
+  const seaGeo = seaGeometry();
+  const sea = new THREE.Mesh(seaGeo || new THREE.CircleGeometry(300000, 128).rotateX(-Math.PI / 2), seaMat);
+  sea.name = "sea"; sea.userData.cells = !!seaGeo;
+  sea.position.y = SEA_Y; // no rotation: the geometry is built lying flat
   scene.add(sea);
 }
 
@@ -2739,6 +2871,7 @@ async function loadCity() {
     const cx = C.xmin + (bc + 0.5) * 1000, cy = C.ymax - (br + 0.5) * 1000;
     // starts on its block's 1 m page (same shader program, so nothing compiles mid-flight when the sharp page arrives)
     const mat = landShader(lam({ map: loTex.find(Boolean), side: THREE.DoubleSide }), "cityRoofsPhoto", 1, 0, { leak: 0.4, photo: 1 });
+    if (!LOGZ) Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
     const m = mk([["position", H.p, 3], ["uv", H.uv, 2]], mat);
     m.visible = false;
     m.userData.placeholder = mat.map;
@@ -3711,6 +3844,7 @@ function approach(key, goal, dt, rate = 3) { cur[key] += (goal - cur[key]) * (1 
 
 function resize() {
   const w = stage.clientWidth, h = stage.clientHeight;
+  VIEW_H = h;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -3751,9 +3885,10 @@ function calibrate(now, dt) {
   C.sum += dt; C.n++;
   if (now - C.t0 < 2500) return;
   const ms = (C.sum / C.n) * 1000;
-  if (ms > 26 && QUALITY.pr > 0.8 && C.steps < 2 && !(PR_ASK > 0)) {
+  if (ms > 21 && QUALITY.pr > 0.8 && C.steps < 2 && !(PR_ASK > 0)) {
     QUALITY.pr = Math.max(0.75, +(QUALITY.pr * 0.78).toFixed(2));
     renderer.setPixelRatio(QUALITY.pr);
+    resize(); // fat-line resolutions follow the new pixel ratio
     C.steps++; C.t0 = 0;
   } else QUALITY.cal = null;
 }
@@ -3837,7 +3972,16 @@ function frame(now) {
   // keep the camera above the trees and roofs
   const floorY = topAt(camera.position.x, -camera.position.z) + 6;
   if (camera.position.y < floorY) camera.position.y = floorY;
+  if (!LOGZ) { // near plane follows the height over the highest ground nearby: depth precision where it's needed
+    const p = camera.position, x = p.x, y = -p.z, r = THREE.MathUtils.clamp(p.y - topAt(x, y), 10, 400);
+    let g = topAt(x, y);
+    for (const [u, w] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) g = Math.max(g, topAt(x + u * r, y + w * r));
+    const nr = THREE.MathUtils.clamp((p.y - g) * 0.15, 1, 250);
+    if (Math.abs(nr - camera.near) > camera.near * 0.1) { camera.near = nr; camera.updateProjectionMatrix(); }
+  }
   pmark("scene");
+  updateFrustum();
+  qtSelect(lodK()); pmark("qt");
   if (frameNo++ % 6 === 0) { updateLOD(); pmark("lod"); updateMini(); updateGrass(); pmark("grass"); }
 
   const flying = !!(state.anim || state.routeAnim);
@@ -3867,6 +4011,7 @@ function frame(now) {
   if (QUALITY.cal) calibrate(now, dt);
 
   pmark("pre");
+  clouds.visible = camera.position.y < 1550; // from above they'd only be drawn to be hidden
   renderer.render(scene, camera);
   pmark("render");
   if (PERF) {
