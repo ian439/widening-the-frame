@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=13";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=16";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -13,7 +13,7 @@ const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const PHONE = matchMedia("(max-width: 899px), (pointer: coarse)").matches;
 const $ = (s) => document.querySelector(s);
 const COLORS = { farm: 0xa8c495, chadwick: 0xe8c27a, quarry: 0xe9a46a, selib: 0xe9a46a, route: 0xe9a46a };
-const CSSC = { farm: "#a8c495", chadwick: "#e8c27a", quarry: "#e9a46a", selib: "#e9a46a" };
+const CSSC = { farm: "#a8c495", chadwick: "#e8c27a", quarry: "#e9a46a", selib: "#e9a46a", cowell: "#d9a3c7" };
 const LAYER_SW = { frame: "#a8c495", campus: "#e8dccb", route: "#e9a46a", beyond: "#c98d5f" };
 // ?sun=az,el overrides the sun for tuning against a still (with the hi tiles loaded)
 const SUN_Q = (new URLSearchParams(location.search).get("sun") || "").split(",");
@@ -3328,11 +3328,19 @@ for (const [key, p] of Object.entries(S.places)) {
 const routeCase = fatLine(S.routes.farm_selib.p, 0x0d0f10, 10, 1.5, {}, 0);
 const routeBase = fatLine(S.routes.farm_selib.p, 0xf3b46a, 3, 1.7, {}, 0.45);
 const routeDash = fatLine(S.routes.farm_selib.p, 0xfff4dc, 7, 1.9, { dashed: true, dashSize: 5, gapSize: 46 }, 0);
+// the other flows, in the Cowell Coffee Shop's colour: some produce goes straight from the Farm to the shop, and the
+// Pop-Up's leftovers go there too
+const sideRoutes = ["farm_cowell", "selib_cowell"].filter((k) => S.routes[k]).map((k) => [
+  fatLine(S.routes[k].p, 0x0d0f10, 8, 1.45, {}, 0),
+  fatLine(S.routes[k].p, 0xf2b8de, 3, 1.65, {}, 0.45),
+  fatLine(S.routes[k].p, 0xfff0fa, 6, 1.85, { dashed: true, dashSize: 5, gapSize: 46 }, 0),
+]);
 
 // route stats for the story text
 const rq = S.routes.farm_selib.p;
 const climb = Math.round((groundAt(...rq.at(-1)) - groundAt(...rq[0])) / EXAG / 10) * 10; // real metres, not the stretched ground
-const TOKENS = { route_km: (S.routes.farm_selib.m / 1000).toFixed(1), route_climb: String(climb) };
+const km = (k) => (S.routes[k] ? (S.routes[k].m / 1000).toFixed(1) : "?");
+const TOKENS = { route_km: km("farm_selib"), route_climb: String(climb), cowell_km: km("farm_cowell"), left_km: km("selib_cowell") };
 
 // a small light that walks the route during stop 5
 const crate = new THREE.Mesh(new THREE.SphereGeometry(5, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffd9b0, transparent: true, opacity: 0, depthTest: false }));
@@ -3633,12 +3641,12 @@ STOPS.forEach((s, k) => {
     html += `<div class="cta-row"><button class="begin" type="button" data-a="play">Play the walk <svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></svg></button>
         <span class="or">or scroll to walk at your own pace</span></div>
       <ul class="key" aria-label="How to read the map">
-        <li><i class="k-frame"></i><span>The gold frame is what my photos usually show. It widens at every stop.</span></li>
+        <li><i class="k-frame"></i><span>The gold frame widens at every stop.</span></li>
         <li><i class="k-beam"></i><span>Pillars of light mark the stops. The ring on the ground tightens as you arrive.</span></li>
-        <li><i class="k-print"></i><span>Glass panels are my photos and video, floating over where I took them. Click one to open it.</span></li>
-        <li><i class="k-route"></i><span>The gold line of light is the produce's route from the Farm up to the Pop-Up.</span></li>
+        <li><i class="k-print"></i><span>Glass panels are photos and video of the work, floating over where it happens. Click one to open it.</span></li>
+        <li><i class="k-route"></i><span>The gold line is the produce's route to the Pop-Up; the pink lines go to the Cowell Coffee Shop.</span></li>
       </ul>
-      <dl class="intro-meta"><div><dt>Places</dt><dd>3</dd></div><div><dt>Stops</dt><dd>${STOPS.length - 1}</dd></div><div><dt>Route</dt><dd>${TOKENS.route_km} km</dd></div></dl>`;
+      <dl class="intro-meta"><div><dt>Places</dt><dd>${Object.keys(SITES).length}</dd></div><div><dt>Stops</dt><dd>${STOPS.length - 1}</dd></div><div><dt>Route</dt><dd>${TOKENS.route_km} km</dd></div></dl>`;
   }
   sec.innerHTML = html;
   stopsEl.append(sec);
@@ -3726,11 +3734,14 @@ const miniEl = $("#mini");
 {
   const ringPath = (pts) => "M" + pts.map(([x, y]) => `${mx(x)},${my(y)}`).join("L") + "Z";
   const linePath = (pts) => "M" + pts.map(([x, y]) => `${mx(x)},${my(y)}`).join("L");
-  const siteStop = { farm: 1, chadwick: 4, selib: 6 };
-  const label = { farm: "Farm", chadwick: "Chadwick", selib: "Pop-Up" };
+  // each place's first stop, looked up by name (adding a stop never breaks the mini-map)
+  const siteStop = {};
+  for (const k of ["farm", "chadwick", "selib", "cowell"]) { const i = STOPS.findIndex((s) => s.view && s.view.at === k); if (i >= 0) siteStop[k] = i; }
+  const label = { farm: "Farm", chadwick: "Chadwick", selib: "Pop-Up", cowell: "Cowell" };
   let svg = `<svg viewBox="0 0 ${mw.toFixed(0)} ${mh.toFixed(0)}" role="img" aria-label="Overview of the walk">
     <rect width="100%" height="100%" rx="6" fill="#1f2a1c"/>`;
   for (const [key, p] of Object.entries(S.places)) if (key !== "quarry") svg += `<path d="${ringPath(p.ring)}" fill="${CSSC[key]}" fill-opacity="0.22" stroke="${CSSC[key]}" stroke-width="1"/>`;
+  for (const k of ["farm_cowell", "selib_cowell"]) if (S.routes[k]) svg += `<path d="${linePath(S.routes[k].p)}" fill="none" stroke="#d9a3c7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
   svg += `<path d="${linePath(S.routes.farm_selib.p)}" fill="none" stroke="#f08a3c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
   for (const [key, [x, y]] of Object.entries(S.sites)) {
     if (!(key in siteStop)) continue;
@@ -4137,6 +4148,10 @@ function frame(now) {
   setLineOpacity(routeBase, rt);
   setLineOpacity(routeDash, rt * 0.9);
   if (!REDUCED) routeDash.material.dashOffset -= dt * 70;
+  for (const [c, b, d] of sideRoutes) {
+    setLineOpacity(c, rt * 0.5); setLineOpacity(b, rt * 0.9); setLineOpacity(d, rt * 0.8);
+    if (!REDUCED) d.material.dashOffset -= dt * 70;
+  }
   crate.material.opacity = approach("crate", state.routeAnim ? 1 : 0, dt, 5);
   const bt = approach("buildingTint", L.campus ? 1 : 0, dt);
   for (const m of buildingMats) m.emissive.copy(bHot).multiplyScalar(bt * 0.16);
