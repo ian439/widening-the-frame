@@ -2811,6 +2811,25 @@ async function buildStructures() {
   const concrete = landShader(lam({ color: 0xb4afa6 }), "bridgeConcrete", 1);
   const asphalt = landShader(lam({ color: 0x55534f }), "bridgeAsphalt", 1);
   const steel = landShader(lam({ color: 0x5a5148 }), "bridgeRail", 1);
+  // footbridge railings: see-through steel (7 cm posts every 1.8 m, top/bottom rails, 2 cm pickets 11 cm apart) painted
+  // into an alpha texture on one vertical quad per side, alpha-tested like the tree cards. One bay = 256 x 128 texels.
+  const railTex = (() => {
+    const TW = 256, TH = 128, d = new Uint8Array(TW * TH * 4);
+    for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+      const post = x < 5 || x >= 251;                      // row 0 = deck level (DataTexture is not flipped)
+      const top = y >= 122, bottom = y >= 11 && y < 16;
+      const picket = y >= 16 && y < 122 && Math.abs(((x + 8) % 16) - 8) <= 1;
+      const k = (y * TW + x) * 4;
+      d[k] = d[k + 1] = d[k + 2] = 255; d[k + 3] = post || top || bottom || picket ? 255 : 0;
+    }
+    const t = new THREE.DataTexture(d, TW, TH);
+    t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+    t.anisotropy = MAX_ANISO; t.needsUpdate = true;
+    return t;
+  })();
+  const footRail = landShader(lam({ color: 0x5a5148, map: railTex, side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true }), "footRail", 1);
+  const pickP = [], pickUV = [];
   // one-sided decks face up; the default shadow pass draws back faces only, which would leave them out of the shadow map
   for (const m of [wood, asphalt, concrete]) m.shadowSide = THREE.DoubleSide;
   const deckP = [], sideP = [], pileM = [], rockP = [], conP = [], asphP = [], railP = [], colM = [];
@@ -2906,8 +2925,15 @@ async function buildStructures() {
       const dx = l[i + 1][0] - l[i][0], dy = l[i + 1][1] - l[i][1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
       for (const sgn of [-1, 1]) {
         const o = sgn * (w / 2 - 0.12), a = [l[i][0] + nx * o, l[i][1] + ny * o], c = [l[i + 1][0] + nx * o, l[i + 1][1] + ny * o];
-        const rh = b.k === "rail" ? 0.6 : b.k === "foot" ? 1.1 : 0.85;
-        slab(b.k === "foot" ? railP : conP, b.k === "foot" ? railP : conP, a, c, 0.25, yAt(cum[i]) + rh, yAt(cum[i + 1]) + rh, rh);
+        if (b.k === "foot") { // pickets you can see through, under a 7 cm cap rail (u from the centreline: posts line up)
+          const y0 = yAt(cum[i]), y1 = yAt(cum[i + 1]), u0 = cum[i] / 1.8, u1 = cum[i + 1] / 1.8;
+          pickP.push(a[0], y0, -a[1], c[0], y1, -c[1], c[0], y1 + 1.03, -c[1], a[0], y0, -a[1], c[0], y1 + 1.03, -c[1], a[0], y0 + 1.03, -a[1]);
+          pickUV.push(u0, 0, u1, 0, u1, 1, u0, 0, u1, 1, u0, 1);
+          slab(railP, railP, a, c, 0.07, y0 + 1.1, y1 + 1.1, 0.07);
+        } else {
+          const rh = b.k === "rail" ? 0.6 : 0.85;
+          slab(conP, conP, a, c, 0.25, yAt(cum[i]) + rh, yAt(cum[i + 1]) + rh, rh);
+        }
       }
     }
     // columns where the deck stands well above the ground
@@ -2931,6 +2957,15 @@ async function buildStructures() {
     scene.add(m);
   };
   add(deckP, wood); add(sideP, dark); add(rockP, rock); add(conP, concrete); add(asphP, asphalt); add(railP, steel);
+  if (pickP.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pickP, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(pickUV, 2));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, footRail);
+    m.castShadow = false; m.receiveShadow = !PHONE; // pickets can't resolve in the shadow map; the cap rail casts
+    scene.add(m);
+  }
   const cols = [...pileM.map(([x, y, b0, t]) => [x, y, b0, t, 0.22, 2]), ...colM];
   if (cols.length) {
     const cyl = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).translate(0, 0.5, 0); // caps are never seen
