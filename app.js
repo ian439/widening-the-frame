@@ -2988,6 +2988,14 @@ const cityMats = [];
 // that load when the camera comes within about a kilometre (tools/city_roofs.py). Roof shapes (flat, gable, hip) are
 // read from the photo. Houses get house walls (lap siding, a few windows); bigger buildings get facades.
 const CITY = { hi: [], loaded: 0, budget: 8, busy: 0, up: [] };
+// Landmarks drawn as what they are, each found by a point inside its OpenStreetMap footprint (a city.json rebuild can't break
+// the match): the brick lighthouse at Lighthouse Point (OSM way 34302688, building:material=brick) and the Boardwalk's Casino
+// and Plunge (ways 34300810, 34300823) with their round-arched beach arcade. The tower stands where the 2025 photo shows its lantern.
+const LANDMARKS = [
+  { at: [2506.1, -4470.2], tone: 0x8e4b3a, tower: { at: [2504.1, -4468.5], ang: 0.629, w: 3.4, h: 10.0 } },
+  { at: [3087.9, -3084.5], tone: 0xe8dfcb, arcade: true },
+  { at: [3165.1, -3065.7], tone: 0xe8dfcb, arcade: true },
+];
 const HOUSE_TONES = [0xe9e4d8, 0xd9cdb6, 0xc8b89a, 0xe6dcc2, 0xb9b3a6, 0xcfd3cc, 0xa9b0a3, 0xd8c7a8, 0xbfc4c8, 0xeae6df];
 async function loadCity() {
   if (PHONE) return;
@@ -3042,6 +3050,23 @@ async function loadCity() {
       for (let k = 0; k < 4; k++) plainQuad(c4[k], c4[(k + 1) % 4], g0 - 1.0, floor - 0.15, LG_LEG);
     }
   };
+  const plainTri = (A, B, Cc, cA, cB = cA, cC = cB) => { plain.p.push(...A, ...B, ...Cc); plain.c.push(cA.r, cA.g, cA.b, cB.r, cB.g, cB.b, cC.r, cC.g, cC.b); };
+  const footCol = new THREE.Color();
+  const plainWall = (a, c, y0, y1, tone, dark) => { // a wall with no facade pattern, darker toward its foot
+    footCol.copy(tone).multiplyScalar(dark);
+    const A0 = [a.x, y0, -a.y], C0 = [c.x, y0, -c.y], C1 = [c.x, y1, -c.y], A1 = [a.x, y1, -a.y];
+    plainTri(A0, C0, C1, footCol, footCol, tone); plainTri(A0, C1, A1, footCol, tone, tone);
+  };
+  const ARCH_LO = new THREE.Color(0x5b544c), ARCH_HI = new THREE.Color(0x2b2724), GLASS = new THREE.Color(0x252b30),
+    LANTERN = new THREE.Color(0x2c373d), CAP = new THREE.Color(0x2b2826);
+  // a round-headed opening 4 cm proud of the wall: centre (x, y) on the wall line, along (ux, uy), outward (nx, ny)
+  const opening = (x, y, ux, uy, nx, ny, g0, half, z0, spring, cLo, cHi) => {
+    const P = (sv, z) => [x + ux * sv + nx * 0.04, g0 + z, -(y + uy * sv + ny * 0.04)];
+    plainTri(P(-half, z0), P(half, z0), P(half, spring), cLo, cLo, cHi);
+    plainTri(P(-half, z0), P(half, spring), P(-half, spring), cLo, cHi, cHi);
+    for (let k = 0; k < 8; k++) { const a0 = (Math.PI * k) / 8, a1 = (Math.PI * (k + 1)) / 8;
+      plainTri(P(0, spring), P(half * Math.cos(a0), spring + half * Math.sin(a0)), P(half * Math.cos(a1), spring + half * Math.sin(a1)), cHi); }
+  };
   const toAtlas = (x, y, box, uv) => [uv[0] + ((x - box[0]) / (box[2] - box[0])) * (uv[2] - uv[0]), uv[1] + ((y - box[1]) / (box[3] - box[1])) * (uv[3] - uv[1])];
   for (let i = 0; i < CJ.b.length; i++) {
     const b = CJ.b[i], e = X[i], use = U[i] | 0;
@@ -3081,7 +3106,22 @@ async function loadCity() {
     if (house) wcol.setHex(HOUSE_TONES[Math.floor(hs * HOUSE_TONES.length)], THREE.SRGBColorSpace);
     else wcol.setHex(WALL_TONES[Math.floor(hash01(pts[0].x * 0.71 + 3.1, pts[0].y * 0.29 - 1.7) * WALL_TONES.length)], THREE.SRGBColorSpace);
     const seed = house ? -(0.05 + 0.9 * hs) : 0.05 + 0.9 * hs; // negative = house walls; +1 would mark a shop (see addWindows)
-    if (open) {
+    const lm = LANDMARKS.find((L) => Math.abs(L.at[0] - pts[0].x) < 150 && Math.abs(L.at[1] - pts[0].y) < 150 && inRing(L.at[0], L.at[1], pts.map((q) => [q.x, q.y])));
+    if (lm) wcol.setHex(lm.tone, THREE.SRGBColorSpace);
+    if (lm) {
+      for (let k = 0; k < n; k++) plainWall(pts[k], pts[(k + 1) % n], lo_, eave, wcol, 0.55);
+      if (lm.arcade) for (let k = 0; k < n; k++) {
+        const a = pts[k], c = pts[(k + 1) % n], L = a.distanceTo(c);
+        const ux = (c.x - a.x) / L, uy = (c.y - a.y) / L, nx = uy, ny = -ux; // pts run counter-clockwise, so (uy, -ux) points out
+        if (ny > -0.64 || L < 4.6) continue;                                 // only walls facing the bay (south +-50 deg)
+        const m = Math.floor(L / 4.6), s0 = (L - m * 4.6) / 2;               // whole 4.6 m bays, centred on each wall
+        for (let j = 0; j < m; j++) {
+          const sv = s0 + (j + 0.5) * 4.6, x = a.x + ux * sv, y = a.y + uy * sv, g0 = ctxAt(x, y) - RING_DROP;
+          opening(x, y, ux, uy, nx, ny, g0, 1.7, -0.3, 3.0, ARCH_LO, ARCH_HI);               // arcade: 3.4 m wide, crown 4.7 m
+          if (eave - g0 > 8.5) opening(x, y, ux, uy, nx, ny, g0, 0.65, 5.2, 6.6, GLASS, GLASS); // arched window above
+        }
+      }
+    } else if (open) {
       const under = top - 0.35, gap = use === 6 ? 3.5 : 6;
       for (let k = 0; k < n; k++) {
         const a = pts[k], c = pts[(k + 1) % n], m = Math.max(1, Math.round(a.distanceTo(c) / gap));
@@ -3111,6 +3151,18 @@ async function loadCity() {
     } else {
       tris = [];
       for (const [i0, i1, i2] of THREE.ShapeUtils.triangulateShape(pts, [])) for (const k of [i0, i2, i1]) tris.push([pts[k].x, top, -pts[k].y, pts[k].x, pts[k].y]);
+    }
+    if (lm && lm.tower) { // the lighthouse: brick shaft, glazed lantern, dark cap
+      const T = lm.tower, cs = Math.cos(T.ang), sn = Math.sin(T.ang);
+      const sq = (r) => [[-r, -r], [r, -r], [r, r], [-r, r]].map(([u, v]) => new THREE.Vector2(T.at[0] + cs * u - sn * v, T.at[1] + sn * u + cs * v));
+      const shaft = sq(T.w / 2), lant = sq(1.0), capB = sq(1.2), tTop = meanG + T.h, lTop = tTop + 1.5, apex = [T.at[0], lTop + 0.7, -T.at[1]];
+      for (let k = 0; k < 4; k++) {
+        plainWall(shaft[k], shaft[(k + 1) % 4], lo_, tTop, wcol, 0.55);
+        plainWall(lant[k], lant[(k + 1) % 4], tTop, lTop, LANTERN, 1.0);
+        const p0 = capB[k], p1 = capB[(k + 1) % 4];
+        plainTri([p0.x, lTop, -p0.y], [p1.x, lTop, -p1.y], apex, CAP);
+      }
+      for (const k of [0, 2, 1, 0, 3, 2]) tris.push([shaft[k].x, tTop, -shaft[k].y, shaft[k].x, shaft[k].y]); // its top takes the roof photo
     }
     if (!e || e[1] < 0 || !loTex[e[1]]) {
       for (const t of tris) { plain.p.push(t[0], t[1], t[2]); plain.c.push(col.r, col.g, col.b); }
@@ -4098,7 +4150,7 @@ $("#aboutBtn").addEventListener("click", () => {
     <li>Drag to look around, scroll or pinch to zoom, right-drag or two-finger drag to move.</li>
     <li>Turn layers on and off at the top right of the map. The Return button brings back the stop's view.</li></ul>
     <h3>Map data</h3>
-    <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 25 cm per pixel), streamed in as you fly closer. Every building's roof is its own photo from that flight. Whether a roof is flat, gabled or hipped is read from the light on it in the photo, an estimate, and wall colours on houses are illustrative.</li><li>The wharf, harbour jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors).</li></ul>
+    <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 25 cm per pixel), streamed in as you fly closer. Every building's roof is its own photo from that flight. Whether a roof is flat, gabled or hipped is read from the light on it in the photo, an estimate, and wall colours on houses are illustrative.</li><li>The wharf, harbour jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors). The lighthouse at Lighthouse Point and the Boardwalk's beach arcade are simple hand models, not scans.</li></ul>
     <h3>References</h3>
     <ul class="refs">${REFERENCES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   overlayOpener = $("#aboutBtn");
