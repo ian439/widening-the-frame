@@ -202,6 +202,7 @@ const U = {
   // the County photo is white-balanced warm: a luminance-neutral cool correction for anything coloured from it
   uWB: { value: new THREE.Vector3(0.95, 1.0, 1.15) },
 };
+const CROP_FAR = PHONE ? 110 : 140; // beyond this (m from the eye) the Farm beds are the photo; nearer, tilled soil + 3D plants
 // where the photo shows crops (tools/crops.py): up close those pixels turn to tilled soil and the 3D plants stand in
 {
   const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); blank.needsUpdate = true;
@@ -233,14 +234,21 @@ const CLOUD_Y = 1700; // the cloud deck (clouds mesh); its shadows are cast from
 const FRAME_GLSL = `
       // crops in the photo become bare tilled soil once the 3D plants are standing on it
       if (uCropShow > 0.001 && uIsBuilding < 0.5) {
-        vec2 wp = vec2(vWPos.x, -vWPos.z);
-        vec2 a = (wp - uCropBoxA.xy) / (uCropBoxA.zw - uCropBoxA.xy), b = (wp - uCropBoxB.xy) / (uCropBoxB.zw - uCropBoxB.xy);
-        float cm = 0.0;
-        if (a.x > 0.0 && a.y > 0.0 && a.x < 1.0 && a.y < 1.0) cm = texture2D(uCropA, a).r;
-        if (b.x > 0.0 && b.y > 0.0 && b.x < 1.0 && b.y < 1.0) cm = max(cm, texture2D(uCropB, b).r);
-        float clod = vnoise(vWPos * 4.0) * 0.6 + vnoise(vWPos * 13.0) * 0.4;
-        vec3 soil = vec3(0.19, 0.12, 0.055) * mix(0.72, 1.12, clod);
-        diffuseColor.rgb = mix(diffuseColor.rgb, soil, smoothstep(0.15, 0.7, cm) * uCropShow * 0.9);
+        float fpc = length(fwidth(vWPos)); // metres per pixel (outside the per-pixel branch: derivatives need every pixel)
+        float cDist = distance(cameraPosition, vWPos);
+        float cropNear = 1.0 - smoothstep(${(CROP_FAR * 0.64).toFixed(1)}, ${CROP_FAR.toFixed(1)}, cDist); // farther, the beds stay the photo
+        if (cropNear > 0.001) {
+          vec2 wp = vec2(vWPos.x, -vWPos.z);
+          vec2 a = (wp - uCropBoxA.xy) / (uCropBoxA.zw - uCropBoxA.xy), b = (wp - uCropBoxB.xy) / (uCropBoxB.zw - uCropBoxB.xy);
+          float cm = 0.0;
+          if (a.x > 0.0 && a.y > 0.0 && a.x < 1.0 && a.y < 1.0) cm = texture2D(uCropA, a).r;
+          if (b.x > 0.0 && b.y > 0.0 && b.x < 1.0 && b.y < 1.0) cm = max(cm, texture2D(uCropB, b).r);
+          // each clod octave only where a pixel is finer than its cells; beyond that it settles to its mean (no sparkle)
+          float clod = mix(0.5, vnoise(vWPos * 4.0), 1.0 - smoothstep(0.0625, 0.125, fpc)) * 0.6
+                     + mix(0.5, vnoise(vWPos * 13.0), 1.0 - smoothstep(0.019, 0.038, fpc)) * 0.4;
+          vec3 soil = vec3(0.19, 0.12, 0.055) * mix(0.72, 1.12, clod);
+          diffuseColor.rgb = mix(diffuseColor.rgb, soil, smoothstep(0.15, 0.7, cm) * uCropShow * 0.9 * cropNear);
+        }
       }
       // lush season: the 2025 flight was in dry summer; show grass and leaves green (soil, paths, roofs untouched)
       vec3 wbP = mix(vec3(1.0), uWB, uPhoto); // the photo's warm white balance, corrected
@@ -264,9 +272,12 @@ const FRAME_GLSL = `
       }
       // up close the 3-inch photo goes soft; fine clods and grain in the soil (and grass) fill in below its pixels
       if (uIsBuilding < 0.5) {
+        float fpw = length(fwidth(vWPos)); // ground metres per pixel; outside the per-pixel branch below
         float near = 1.0 - smoothstep(40.0, 260.0, distance(cameraPosition, vWPos));
-        if (near > 0.001) {
-          float grain = vnoise(vWPos * 7.0) * 0.55 + vnoise(vWPos * 23.0) * 0.3 + vnoise(vWPos * 61.0) * 0.15 - 0.5;
+        if (near > 0.001 && fpw < 0.071) { // each octave fades to its mean once a pixel is wider than its cells
+          float grain = (vnoise(vWPos * 7.0) - 0.5) * 0.55 * (1.0 - smoothstep(0.036, 0.071, fpw));
+          if (fpw < 0.022) grain += (vnoise(vWPos * 23.0) - 0.5) * 0.3 * (1.0 - smoothstep(0.011, 0.022, fpw));
+          if (fpw < 0.0082) grain += (vnoise(vWPos * 61.0) - 0.5) * 0.15 * (1.0 - smoothstep(0.0041, 0.0082, fpw));
           diffuseColor.rgb *= 1.0 + grain * 0.32 * near;
         }
       }
@@ -830,8 +841,9 @@ function treeShader(mat, key, o = {}) {
 }
 // when a patch of forest changes detail, the old trees dissolve into the new ones pixel by pixel instead of popping.
 // fade.value = (mode, p): mode 0 = arriving (draw where noise < p), mode 1 = leaving (draw where noise >= p)
-function withFade(mat, fade) {
+function withFade(mat, fade, far = 0) { // far: also dissolve out with distance (crops only; 0 keeps trees byte-identical)
   const b = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  const lim = far ? `uFade.y * (1.0 - smoothstep(${(far * 0.64).toFixed(1)}, ${far.toFixed(1)}, distance(cameraPosition, vWPos)))` : "uFade.y";
   mat.onBeforeCompile = (sh) => {
     b(sh);
     sh.uniforms.uFade = fade;
@@ -840,10 +852,10 @@ function withFade(mat, fade) {
       .replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
         {
           float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-          if (uFade.x < 0.5 ? ign >= uFade.y : ign < uFade.y) discard;
+          if (uFade.x < 0.5 ? ign >= ${lim} : ign < uFade.y) discard;
         }`);
   };
-  mat.customProgramCacheKey = () => key + "|fade";
+  mat.customProgramCacheKey = () => key + "|fade" + (far ? far : "");
   return mat;
 }
 // thin foliage is lit the same from either side; otherwise a card seen from behind takes its light from below and goes black
@@ -1575,7 +1587,7 @@ const CROP_KIND = [
 function cropMats() {
   const f = CROP.fade;
   return CROP_KIND.map((k, i) => {
-    const m = withFade(treeShader(lam({ map: cropLeafTex(k.tex), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "crop" + i, { photo: 0 }), f);
+    const m = withFade(treeShader(lam({ map: cropLeafTex(k.tex), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "crop" + i, { photo: 0 }), f, CROP_FAR);
     // a leaf is lit the same from either side (thin, translucent); without this its underside takes light from below and goes black
     const b = m.onBeforeCompile, key = m.customProgramCacheKey();
     m.onBeforeCompile = (sh) => { b(sh); sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);"); };
@@ -1673,7 +1685,7 @@ function buildCrops() {
   });
   const solid = (geo, list, place, key) => {
     if (!list.length) return;
-    const m = withFade(landShader(lam({}), key, 1), CROP.fade);
+    const m = withFade(landShader(lam({}), key, 1), CROP.fade, CROP_FAR);
     const im = new THREE.InstancedMesh(geo, m, list.length);
     list.forEach((it, k) => { place(it); im.setMatrixAt(k, TM); im.setColorAt(k, C); });
     im.castShadow = !PHONE; im.receiveShadow = false;
@@ -1698,7 +1710,7 @@ function updateCrops(dt) {
   // only worth drawing when you're down close to a garden: from the stops a plant is smaller than a pixel
   const flat = (v) => Math.hypot(camera.position.x - v.x, camera.position.z - v.z);
   const h = camera.position.y - groundAt(camera.position.x, -camera.position.z);
-  const near = Math.min(flat(CROP_C) - 260, flat(CROP_C2) - 120) < 120 && h < (PHONE ? 220 : 340) && !state.layers.beyond;
+  const near = Math.min(flat(CROP_C) - 260, flat(CROP_C2) - 120) < 120 && h < (PHONE ? 110 : 150) && !state.layers.beyond; // above, every plant is past CROP_FAR
   if (near && !CROP.ready) buildCrops();
   CROP.p += ((near ? 1 : 0) - CROP.p) * (1 - Math.exp(-dt * 2.2));
   if (CROP.group) { CROP.group.visible = CROP.p > 0.01; CROP.fade.value.set(0, CROP.p > 0.99 ? 1 : CROP.p); }
@@ -2721,7 +2733,10 @@ const ON_BRIDGE = new Set();
         .replace("#include <color_fragment>\n", `#include <color_fragment>
         {
           float a = vRib.x, d = vRib.y;
-          float agg = vnoise(vWPos * 9.0) * 0.5 + vnoise(vWPos * 31.0) * 0.3 + vnoise(vWPos * 1.3) * 0.2;
+          float fpr = length(fwidth(vWPos));
+          float agg = mix(0.5, vnoise(vWPos * 9.0), 1.0 - smoothstep(0.028, 0.056, fpr)) * 0.5
+                    + mix(0.5, vnoise(vWPos * 31.0), 1.0 - smoothstep(0.008, 0.016, fpr)) * 0.3
+                    + vnoise(vWPos * 1.3) * 0.2;
           diffuseColor.rgb *= mix(0.84, 1.1, agg);
           ${kind === "road" ? `
           // patches, wheel-worn lanes and a dashed centre line
@@ -2793,6 +2808,30 @@ const GRASS = { cells: new Map(), size: 40, pix: null, pw: 0, ph: 0, road: null,
   GRASS.geo = B.build();
   GRASS.mat = twoSided(treeShader(lam({ map: cropLeafTex("grain"), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "grassTufts"));
 })();
+// grass thins with distance instead of stopping at 40 m squares: full density within GRASS_NEAR, then (near/d)^2 of the
+// tufts (shuffled, so it thins evenly), the rest widened to keep the turf's tone; each cell grows in and shrinks out
+const GRASS_NEAR = PHONE ? 35 : 45;
+function grassLodMat(u) { // u.value = (tufts in the cell, grow 0..1, unused); GRASS.mat stays an unrendered template
+  const base = GRASS.mat, mat = base.clone();
+  mat.onBeforeCompile = (sh) => {
+    base.onBeforeCompile(sh);
+    sh.uniforms.uGL = u;
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 uGL;")
+      .replace("#include <project_vertex>", `#ifdef USE_INSTANCING
+      {
+        vec3 gp = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+        float gKeep = min(1.0, pow(${GRASS_NEAR.toFixed(1)} / max(distance(gp, cameraPosition), 1.0), 2.0));
+        float gRank = (float(gl_InstanceID) + 0.5) / uGL.x;
+        transformed *= smoothstep(gRank, gRank + 0.08, gKeep * uGL.y);
+        transformed.xz *= min(1.5, inversesqrt(max(gKeep, 0.01)));
+      }
+      #endif
+      #include <project_vertex>`);
+  };
+  mat.customProgramCacheKey = () => base.customProgramCacheKey() + "|glod";
+  return mat;
+}
 function buildGrassCell(ci, cj) {
   const S0 = GRASS.size, step = PHONE ? 0.9 : 0.42, recs = [];
   for (let y = cj * S0; y < (cj + 1) * S0; y += step) for (let x = ci * S0; x < (ci + 1) * S0; x += step) {
@@ -2815,8 +2854,14 @@ function buildGrassCell(ci, cj) {
     const lr = L0 * 0.62 * f * 0.6 + r * 0.8 * 0.4, lg = L0 * 1.06 * f * 0.6 + gg * 0.97 * 0.4, lb = L0 * 0.46 * f * 0.6 + b * 0.72 * 0.4;
     recs.push([jx, jy, g0, r + (lr - r) * Math.max(dry, 0.5), gg + (lg - gg) * Math.max(dry, 0.5), b + (lb - b) * Math.max(dry, 0.5)]);
   }
+  // shuffle (a local LCG, not rnd()), so a drawn prefix thins the cell evenly; note the cell's highest ground
+  let sd = (Math.imul(ci, 73856093) ^ Math.imul(cj, 19349663)) >>> 0, gmax = -Infinity;
+  for (let i = recs.length - 1; i > 0; i--) { sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0; const j = Math.floor((sd / 4294967296) * (i + 1)); const t = recs[i]; recs[i] = recs[j]; recs[j] = t; }
+  for (const r of recs) gmax = Math.max(gmax, r[2]);
   if (!recs.length) return new THREE.Group();
-  const im = new THREE.InstancedMesh(GRASS.geo, GRASS.mat, recs.length);
+  const u = { value: new THREE.Vector3(recs.length, REDUCED ? 1 : 0, 0) };
+  const im = new THREE.InstancedMesh(GRASS.geo, grassLodMat(u), recs.length);
+  im.userData = { u, n: recs.length, gmax, ci, cj }; im.count = 0;
   const C = new THREE.Color();
   recs.forEach(([x, y, g0, r, gg, b], k) => {
     const h = hash01(x * 1.7, y * 2.3), s = 0.5 + 0.45 * h;
@@ -2834,17 +2879,32 @@ function buildGrassCell(ci, cj) {
 }
 function updateGrass() {
   if (!GRASS.pix || !GRASS.geo) return;
-  const t = controls.target, h = camera.position.y - groundAt(camera.position.x, -camera.position.z);
-  const want = new Set();
-  if (h < 110 && camera.position.distanceTo(t) < 160) {
-    const R = PHONE ? 1 : 2, ci0 = Math.floor(t.x / GRASS.size), cj0 = Math.floor(-t.z / GRASS.size);
-    for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) want.add((ci0 + di) + "," + (cj0 + dj));
+  const t = controls.target, h = camera.position.y - groundAt(camera.position.x, -camera.position.z), dist = camera.position.distanceTo(t);
+  const build = h < 110 && dist < 160, hold = h < 140 && dist < 200; // hysteresis: built below 110/160, kept until 140/200
+  const R = PHONE ? 1 : 2, ci0 = Math.floor(t.x / GRASS.size), cj0 = Math.floor(-t.z / GRASS.size), want = new Set();
+  if (build) for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) want.add((ci0 + di) + "," + (cj0 + dj));
+  for (const [k, g] of GRASS.cells) g.userData.goal = want.has(k) || (hold && !build && g.userData.goal) ? 1 : 0;
+  if (!build) return;
+  const missing = [...want].filter((k) => !GRASS.cells.has(k)).map((k) => k.split(",").map(Number))
+    .sort((a, b) => (a[0] - ci0) ** 2 + (a[1] - cj0) ** 2 - (b[0] - ci0) ** 2 - (b[1] - cj0) ** 2);
+  if (missing.length) { // nearest cell first; one new cell per update keeps the frame rate steady
+    const [ci, cj] = missing[0], g = buildGrassCell(ci, cj);
+    g.userData.goal = 1; scene.add(g); GRASS.cells.set(ci + "," + cj, g);
   }
-  for (const [k, g] of GRASS.cells) if (!want.has(k)) { scene.remove(g); g.children.forEach((m) => m.dispose?.()); GRASS.cells.delete(k); }
-  for (const k of want) if (!GRASS.cells.has(k)) {
-    const [ci, cj] = k.split(",").map(Number), g = buildGrassCell(ci, cj);
-    scene.add(g); GRASS.cells.set(k, g);
-    break; // one new cell per update keeps the frame rate steady
+}
+function stepGrass(dt) {
+  const cp = camera.position, S0 = GRASS.size;
+  for (const [k, g] of GRASS.cells) {
+    const im = g.children[0], goal = g.userData.goal;
+    if (!im) { if (!goal) { scene.remove(g); GRASS.cells.delete(k); } continue; }
+    const d = im.userData, u = d.u.value;
+    u.y = REDUCED ? goal : goal ? Math.min(1, u.y + dt / 0.6) : Math.max(0, u.y - dt / 0.4); // grow in 0.6 s, shrink out 0.4 s
+    if (!goal && u.y === 0) { scene.remove(g); im.dispose(); GRASS.cells.delete(k); continue; } // the shared program stays
+    // the cell's nearest point (no tuft is closer), so the drawn prefix covers every tuft the shader keeps
+    const dx = Math.max(d.ci * S0 - cp.x, 0, cp.x - (d.ci + 1) * S0);
+    const dz = Math.max(-(d.cj + 1) * S0 - cp.z, 0, cp.z + d.cj * S0), dy = Math.max(0, cp.y - d.gmax);
+    const keep = Math.min(1, (GRASS_NEAR / Math.max(1, Math.hypot(dx, dy, dz))) ** 2) * u.y;
+    im.count = Math.min(d.n, Math.ceil(d.n * (keep + 0.1)));
   }
 }
 
@@ -4505,7 +4565,7 @@ function frame(now) {
   stepPlay(now);
   pmark("steps");
   stepPrints(dt); pmark("prints");
-  stepFades(); stepCityFades();
+  stepFades(); stepCityFades(); stepGrass(dt);
   updateCrops(dt); pmark("crops");
   for (const c of carousels) c && c.tick(now);
   { const ls = STOPS[state.i]; if (ls && ls.captions && !LENS.touched && now - PLAY.t0 > LENS_FLIP_MS && sections[state.i].querySelector(".lens").dataset.mode === "then") setLens(state.i, "now", false); }
@@ -4703,6 +4763,9 @@ async function warmUp() {
   const ch = FAR.chunks.find((c) => !c.built);
   if (ch) { buildFarChunk(ch); ch.group.visible = false; }
   await Promise.all(STOPS.map((s, k) => buildPrints(k)));
+  // one hidden grass tuft, so the grass shader compiles now, not on the first low pass over a meadow
+  const grassProbe = GRASS.geo ? new THREE.InstancedMesh(GRASS.geo, grassLodMat({ value: new THREE.Vector3(1, 1, 0) }), 1) : null;
+  if (grassProbe) { grassProbe.setColorAt(0, new THREE.Color(1, 1, 1)); grassProbe.receiveShadow = !PHONE; grassProbe.visible = false; scene.add(grassProbe); } // same variant as real cells
   const flipped = [], culled = [];
   scene.traverse((o) => {
     if (!o.visible) { flipped.push(o); o.visible = true; }
@@ -4713,6 +4776,7 @@ async function warmUp() {
   renderer.render(scene, camera);
   for (const o of flipped) o.visible = false;
   for (const o of culled) o.frustumCulled = true;
+  if (grassProbe) scene.remove(grassProbe);
 }
 
 // ---------------------------------------------------------------- start
