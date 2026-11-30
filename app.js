@@ -55,7 +55,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261130c"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261130d"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
@@ -3100,7 +3100,8 @@ async function loadCity() {
     wh.push(hi_ - lo_, lo_ - ga, hi_ - lo_, lo_ - gc, 0, hi_ - gc, hi_ - lo_, lo_ - ga, 0, hi_ - gc, 0, hi_ - ga);
     for (let k = 0; k < 6; k++) { wb.push(base); wc.push(tone.r, tone.g, tone.b); ws.push(seed); }
   };
-  const U = CJ.u || [];                                  // use codes (tools/city_use.py): 2 canopy, 3 tank, 4 lifeguard tower, 5 not there, 6 carport
+  const U = CJ.u || [];
+  const SHOP = new Set(CJ.s || []);                      // shops and cafes (tools/city_use.py): storefronts on the ground floor                                  // use codes (tools/city_use.py): 2 canopy, 3 tank, 4 lifeguard tower, 5 not there, 6 carport
   const cityPosts = [];                                  // [x, y, ground, top]: canopy posts
   const FASCIA = new THREE.Color(0xe2ded6), CARPORT = new THREE.Color(0x8d877d), tankCol = new THREE.Color();
   const plainQuad = (a, c, y0, y1, tone) => {            // a wall strip with no windows (drawn with the plain roofs)
@@ -3180,11 +3181,11 @@ async function loadCity() {
     let area = 0;
     for (let k = 0; k < n; k++) { const a = pts[k], c = pts[(k + 1) % n]; area += a.x * c.y - c.x * a.y; }
     area = Math.abs(area) / 2;
-    const house = rk > 0 || (area < 260 && h < 9);
+    const shop = SHOP.has(i), house = !shop && (rk > 0 || (area < 260 && h < 9));
     const hs = hash01(pts[0].x * 0.31, pts[0].y * 0.47);
     if (house) wcol.setHex(HOUSE_TONES[Math.floor(hs * HOUSE_TONES.length)], THREE.SRGBColorSpace);
     else wcol.setHex(WALL_TONES[Math.floor(hash01(pts[0].x * 0.71 + 3.1, pts[0].y * 0.29 - 1.7) * WALL_TONES.length)], THREE.SRGBColorSpace);
-    const seed = house ? -(0.05 + 0.9 * hs) : 0.05 + 0.9 * hs; // negative = house walls; +1 would mark a shop (see addWindows)
+    const seed = house ? -(0.05 + 0.9 * hs) : (shop ? 1.05 : 0.05) + 0.9 * hs; // negative = house walls; +1 = a shop (see addWindows)
     const lm = LANDMARKS.find((L) => Math.abs(L.at[0] - pts[0].x) < 150 && Math.abs(L.at[1] - pts[0].y) < 150 && inRing(L.at[0], L.at[1], pts.map((q) => [q.x, q.y])));
     if (lm) wcol.setHex(lm.tone, THREE.SRGBColorSpace);
     if (lm) {
