@@ -1076,7 +1076,7 @@ const FAR = {
     con: twoSided(treeShader(lam({ map: silhouette("con"), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "farCon", { foliage: true, translucent: true })),
     brd: twoSided(treeShader(lam({ map: silhouette("brd"), side: THREE.DoubleSide, alphaTest: 0.45, alphaToCoverage: true }), "farBrd", { foliage: true, translucent: true })),
   },
-  chunks: [], size: 1000, radius: PHONE ? 2600 : 5200, perUpdate: 2,
+  chunks: [], size: 1000, radius: PHONE ? 2600 : 5200,
 };
 const ctxCanopyAt = sampler(Float32Array.from(ctxH.blue, (v) => v / 4), C.cols, C.rows, C.xmin, C.xmax, C.ymin, C.ymax);
 // urban Santa Cruz: every tree crown found in the 1 m canopy height model, with its height, crown and photo colour
@@ -1199,7 +1199,7 @@ function buildFarChunk(ch) {
   ch.built = true;
 }
 function updateFar() {
-  let built = 0, nearBuilt = 0;
+  
   const near = [];
   for (const ch of FAR.chunks) {
     const d = camera.position.distanceTo(ch.center);
@@ -1208,25 +1208,45 @@ function updateFar() {
     if (want && !ch.built) near.push([d, ch]);
     if (ch.ct && ch.built && !PHONE) { // town crowns within 1.6 km (at most one built per update)
       const close = d < (ch.nearOn ? CITY_NEAR.off : CITY_NEAR.on) && (want || ch.nearOn);
-      if (close !== ch.nearOn) { if (!close || ch.near || nearBuilt++ < 1) setCityNear(ch, close); }
+      if (close !== ch.nearOn) {
+        if (!close || ch.near) setCityNear(ch, close);
+        else queueJob(`n${ch.x0}_${ch.y0}`, 1.5e6 - d, () => { if (!ch.near) ch.near = buildCityNear(ch); }); // switches on the next tick
+      }
       else if (ch.near && !ch.nearOn && !ch.nf && d > FAR.radius) disposeCityNear(ch);
     }
     // three.js culls each mesh per frame; want only orders builds. Cards hide once the crowns have fully dissolved in
     if (ch.group) ch.group.visible = d < FAR.radius && !(ch.nearOn && !ch.nf);
   }
   near.sort((a, b) => a[0] - b[0]);
-  for (const [, ch] of near) { if (built++ >= FAR.perUpdate) break; buildFarChunk(ch); ch.group.visible = true; }
+  for (const [d, ch] of near) queueJob(`f${ch.x0}_${ch.y0}`, 1e6 - d, () => { if (!ch.built && camera.position.distanceTo(ch.center) < FAR.radius) buildFarChunk(ch); });
 }
 
+// background builders: a few ms of work per frame, so no single frame pays for several builds at once
+const JOBS = new Map(); // key -> { prio, run }
+function queueJob(key, prio, run) { const j = JOBS.get(key); if (j) j.prio = prio; else JOBS.set(key, { prio, run }); }
+function runJobs(ms) {
+  if (!JOBS.size) return;
+  const list = [...JOBS].sort((a, b) => b[1].prio - a[1].prio), t0 = performance.now();
+  for (const [key, j] of list) { JOBS.delete(key); j.run(); if (performance.now() - t0 >= ms) break; } // always runs at least one
+}
 const FADING = new Set(), FADE_S = 0.9;
 function setTreeLevel(t, lvl) {
+  t.wantTree = lvl;
   if (t.treeLvl === lvl) return;
+  if (lvl && !t.trees[lvl]) {
+    // build in the background; the tile keeps its current trees until the new level exists, then switches with the dissolve
+    queueJob(`t${t.r}_${t.c}_${lvl}`, 2e6 + t.px, () => {
+      if (t.trees[lvl] || t.wantTree !== lvl) return; // already built, or no longer wanted
+      dbg("trees" + lvl);
+      const g = buildTrees(t, lvl); g.visible = false; scene.add(g); t.trees[lvl] = g;
+    });
+    return;
+  }
   const now = performance.now() / 1000;
   // finish any dissolve already running on this tile before starting the next one
   if (t.fade) endFade(t);
   const from = t.treeLvl;
   if (lvl) {
-    if (!t.trees[lvl]) { dbg("trees" + lvl); t.trees[lvl] = buildTrees(t, lvl); scene.add(t.trees[lvl]); }
     t.trees[lvl].visible = true;
   }
   t.mesh.geometry = t.groundGeo;
@@ -1870,17 +1890,17 @@ function qtPump() {
 // decoded tiles go to the GPU a few per frame, so streaming never stalls a frame
 function qtUploads(frameMs) {
   if (!QT.uploads.length) return;
-  let budget = frameMs > 40 ? 1 : frameMs > 22 ? 2 : 4; // a 512 px tile is about a millisecond to send
+  const t0 = performance.now(), ms = frameMs > 40 ? 0.5 : frameMs > 22 ? 1.5 : 3; // a time budget; always at least one
   QT.uploads.sort((a, b) => b.n.prio - a.n.prio);
-  while (budget-- > 0 && QT.uploads.length) {
+  do {
     const { n, tx } = QT.uploads.shift();
-    if (n.dead) { tx.image?.close?.(); tx.dispose(); budget++; continue; } // its parent was let go while it loaded
+    if (n.dead) { tx.image?.close?.(); tx.dispose(); continue; } // its parent was let go while it loaded
     renderer.initTexture(tx); tx.image?.close?.();
     n.tex = tx;
     n.state = 2;
     QT.loaded++;
     qtMesh(n);
-  }
+  } while (QT.uploads.length && performance.now() - t0 < ms);
 }
 // let go of a node's photo and mesh, and everything below it
 function qtFree(n) {
@@ -4515,6 +4535,7 @@ new ResizeObserver(resize).observe(stage);
 resize();
 
 let last = performance.now();
+let WARM = false; // true only while warmUp has every hidden object switched on for the async compile
 const proj = new THREE.Vector3();
 let lastInput = 0;
 for (const ev of ["pointerdown", "pointermove", "wheel", "keydown", "touchstart"]) addEventListener(ev, (e) => { if (ev !== "pointermove" || e.buttons) lastInput = performance.now(); }, { passive: true });
@@ -4556,6 +4577,8 @@ const PERF = new URLSearchParams(location.search).has("perf") ? { slow: [], mark
 const pmark = (k) => { if (!PERF) return; const t = performance.now(); PERF.parts[k] = (PERF.parts[k] || 0) + t - PERF.mark; PERF.mark = t; };
 function frame(now) {
   if (paceSkip(now)) { requestAnimationFrame(frame); return; }
+  // while warmUp compiles, freeze the map (no LOD changes, no draws that would force half-linked programs); the story stays live
+  if (WARM) { for (const c of carousels) c && c.tick && c.tick(now); last = now; requestAnimationFrame(frame); return; }
   if (PERF) { PERF.parts = {}; PERF.mark = PERF.t0 = performance.now(); PERF.prog = renderer.info.programs.length; PERF.tex = renderer.info.memory.textures; PERF.geo = renderer.info.memory.geometries; }
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -4671,6 +4694,7 @@ function frame(now) {
   }
   if (!stepUploads(flying, dt * 1000)) stepCityUploads(flying, dt * 1000);
   qtUploads(dt * 1000);
+  runJobs(PHONE ? 2 : flying ? 3 : 5);
   // resolution is set once, early (calibrate); a mid-walk change is a visible blur and a 100+ ms stall
   if (QUALITY.cal) calibrate(now, dt);
 
@@ -4767,15 +4791,21 @@ async function warmUp() {
   const grassProbe = GRASS.geo ? new THREE.InstancedMesh(GRASS.geo, grassLodMat({ value: new THREE.Vector3(1, 1, 0) }), 1) : null;
   if (grassProbe) { grassProbe.setColorAt(0, new THREE.Color(1, 1, 1)); grassProbe.receiveShadow = !PHONE; grassProbe.visible = false; scene.add(grassProbe); } // same variant as real cells
   const flipped = [], culled = [];
-  scene.traverse((o) => {
-    if (!o.visible) { flipped.push(o); o.visible = true; }
-    if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
-  });
-  try { await Promise.race([renderer.compileAsync(scene, camera), new Promise((r) => setTimeout(r, 8000))]); } catch (e) { console.warn("compile", e); }
-  renderer.shadowMap.needsUpdate = true; // the shadow pass's depth programs too (crops etc.), or they compile on the first flight
-  renderer.render(scene, camera);
-  for (const o of flipped) o.visible = false;
-  for (const o of culled) o.frustumCulled = true;
+  WARM = true;
+  try {
+    scene.traverse((o) => {
+      if (!o.visible) { flipped.push(o); o.visible = true; }
+      if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+    });
+    try { await Promise.race([renderer.compileAsync(scene, camera), new Promise((r) => setTimeout(r, 8000))]); } catch (e) { console.warn("compile", e); }
+    renderer.shadowMap.needsUpdate = true; // the shadow pass's depth programs too (crops etc.), or they compile on the first flight
+    renderer.render(scene, camera);        // the one hidden full draw: every texture and buffer goes up now
+  } finally {
+    for (const o of flipped) o.visible = false;
+    for (const o of culled) o.frustumCulled = true;
+    WARM = false;
+  }
+  updateLOD(); // re-apply LOD and streaming right away
   if (grassProbe) scene.remove(grassProbe);
 }
 
