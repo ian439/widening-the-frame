@@ -2974,12 +2974,15 @@ async function loadCity() {
   const X = CJ.x || [];
   const loTex = await Promise.all((CJ.lo || []).map((f) => loadBitmapTex(DV("data/" + f)).catch(() => null)));
   for (const t of loTex) if (t) { renderer.initTexture(t); t.image?.close?.(); }
-  const wp = [], wc = [], ws = [];                       // walls
-  const plain = { p: [], c: [] };                        // roofs with no photo: their mean colour
-  const lo = (CJ.lo || []).map(() => ({ p: [], uv: [] })); // roofs on the 1 m pages
+  // The city is drawn in 2 km cells (one mesh per kind per cell), so three.js frustum-culls what isn't in view: a
+  // campus stop no longer draws a million wall vertices across 16 km. Each building writes into its cell's buffers.
+  const CELL = 2000, cellOf = (x, y) => Math.floor((x - C.xmin) / CELL) + "," + Math.floor((C.ymax - y) / CELL);
+  const getB = (m, k, mk0) => { let v = m.get(k); if (!v) m.set(k, v = mk0()); return v; };
+  const wallB = new Map(), plainB = new Map(), loB = (CJ.lo || []).map(() => new Map());
+  let wp, wc, ws, wb;                                    // walls (this building's cell)
+  let plain;                                             // roofs with no photo: their mean colour (+ windowless strips)
   const hi = (CJ.hi || []).map(() => ({ p: [], uv: [] })); // the same roofs again on the 0.24 m pages, a hair higher
   const col = new THREE.Color(), wallTone = new THREE.Color(0xd9d1c4), wcol = new THREE.Color();
-  const wb = [];
   const wallQuad = (a, c, lo_, hi_, tone, seed, base) => {
     wp.push(a.x, lo_, -a.y, c.x, lo_, -c.y, c.x, hi_, -c.y, a.x, lo_, -a.y, c.x, hi_, -c.y, a.x, hi_, -a.y);
     for (let k = 0; k < 6; k++) wb.push(base);
@@ -3027,6 +3030,9 @@ async function loadCity() {
     let pts = [];
     for (let k = 0; k < n; k++) pts.push(new THREE.Vector2(b[2 + 2 * k] / 2, b[3 + 2 * k] / 2));
     if (THREE.ShapeUtils.isClockWise(pts)) pts = pts.reverse();
+    let key; { let mx = 0, my = 0; for (const q of pts) { mx += q.x; my += q.y; } key = cellOf(mx / pts.length, my / pts.length); }
+    ({ p: wp, c: wc, s: ws, b: wb } = getB(wallB, key, () => ({ p: [], c: [], s: [], b: [] })));
+    plain = getB(plainB, key, () => ({ p: [], c: [] }));
     let minG = Infinity, sumG = 0;
     for (const q of pts) { const g0 = ctxAt(q.x, q.y) - RING_DROP; minG = Math.min(minG, g0); sumG += g0; }
     let meanG = sumG / pts.length, lo_ = minG - 2;
@@ -3085,7 +3091,7 @@ async function loadCity() {
       for (const t of tris) { plain.p.push(t[0], t[1], t[2]); plain.c.push(col.r, col.g, col.b); }
       continue;
     }
-    const box = [e[11], e[12], e[13], e[14]], L = lo[e[1]];
+    const box = [e[11], e[12], e[13], e[14]], L = getB(loB[e[1]], key, () => ({ p: [], uv: [] }));
     for (const t of tris) { L.p.push(t[0], t[1], t[2]); const u = toAtlas(t[3], t[4], box, [e[2], e[3], e[4], e[5]]); L.uv.push(u[0], u[1]); }
     if (e[6] >= 0 && hi[e[6]]) {
       const H = hi[e[6]];
@@ -3096,15 +3102,23 @@ async function loadCity() {
     const g = new THREE.BufferGeometry();
     for (const [k, v, n] of attrs) g.setAttribute(k, new THREE.Float32BufferAttribute(v, n));
     g.computeVertexNormals();
+    g.computeBoundingSphere();
     const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true; m.castShadow = cast;
     scene.add(m);
     cityMats.push(mat);
     return m;
   };
-  mk([["position", wp, 3], ["color", wc, 3], ["aSeed", ws, 1], ["aBase", wb, 1]], addWindows(landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityWalls", 1), "cityWalls-windows"));
-  if (plain.p.length) mk([["position", plain.p, 3], ["color", plain.c, 3]], landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityRoofs", 1, 0, { photo: 1 }));
-  lo.forEach((L, k) => { if (L.p.length) mk([["position", L.p, 3], ["uv", L.uv, 2]], landShader(lam({ map: loTex[k], side: THREE.DoubleSide }), "cityRoofsPhoto", 1, 0, { leak: 0.4, photo: 1 })); });
+  // walls face outward (CCW footprints): one-sided halves their raster work. Roofs stay two-sided (pitched-roof winding varies)
+  const wm = addWindows(landShader(lam({ vertexColors: true }), "cityWalls", 1), "cityWalls-windows");
+  for (const W of wallB.values()) if (W.p.length) mk([["position", W.p, 3], ["color", W.c, 3], ["aSeed", W.s, 1], ["aBase", W.b, 1]], wm);
+  const pm = landShader(lam({ vertexColors: true, side: THREE.DoubleSide }), "cityRoofs", 1, 0, { photo: 1 });
+  for (const P of plainB.values()) if (P.p.length) mk([["position", P.p, 3], ["color", P.c, 3]], pm);
+  loB.forEach((M, k) => {
+    if (!M.size || !loTex[k]) return;
+    const m = landShader(lam({ map: loTex[k], side: THREE.DoubleSide }), "cityRoofsPhoto", 1, 0, { leak: 0.4, photo: 1 });
+    for (const L of M.values()) if (L.p.length) mk([["position", L.p, 3], ["uv", L.uv, 2]], m);
+  });
   if (cityPosts.length) { // canopy and carport posts, one instanced draw
     const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), landShader(lam({ color: 0x6b6258 }), "posts", 1), cityPosts.length);
     cityPosts.forEach(([x, y, g0, t], k) => { TM.compose(TP.set(x, g0 - 0.2, -y), TQ.identity(), TS.set(0.18, Math.max(0.3, t - g0 + 0.2), 0.18)); pm.setMatrixAt(k, TM); });
