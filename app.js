@@ -2193,6 +2193,31 @@ setLoading("Placing buildings");
 const roofPages = await Promise.all((S.roofAtlas || []).map((f) => new THREE.TextureLoader().loadAsync(DV("data/" + f)).then((t) => {
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return t;
 })));
+// parapets: a low wall round a flat roof, set 0.3 m in from the edge (neighbours' parapets never share a plane)
+function insetRing(P, d) { // P: CCW Vector2 ring, map coords
+  const n = P.length, out = [];
+  for (let k = 0; k < n; k++) {
+    const a = P[(k + n - 1) % n], p = P[k], c = P[(k + 1) % n];
+    const l1 = Math.hypot(p.x - a.x, p.y - a.y) || 1, l2 = Math.hypot(c.x - p.x, c.y - p.y) || 1;
+    const n1x = -(p.y - a.y) / l1, n1y = (p.x - a.x) / l1, n2x = -(c.y - p.y) / l2, n2y = (c.x - p.x) / l2;
+    const sc = d / Math.max(1 + n1x * n2x + n1y * n2y, 0.35); // mitre, capped
+    out.push(new THREE.Vector2(p.x + (n1x + n2x) * sc, p.y + (n1y + n2y) * sc));
+  }
+  return out;
+}
+// both faces (walls are one-sided); aH.x = -1 so the facade shader paints them plain; out = { p, c, s, b, h }
+function parapetQuads(ring, y0, y1, tone, seed, base, out) {
+  const q = insetRing(ring, 0.3), n = q.length;
+  for (let k = 0; k < n; k++) {
+    const a = q[k], c = q[(k + 1) % n];
+    if (Math.hypot(c.x - a.x, c.y - a.y) < 0.05) continue;
+    const A0 = [a.x, y0, -a.y, 0.8], C0 = [c.x, y0, -c.y, 0.8], C1 = [c.x, y1, -c.y, 1], A1 = [a.x, y1, -a.y, 1];
+    for (const v of [A0, C0, C1, A0, C1, A1, A0, C1, C0, A0, A1, C1]) {
+      out.p.push(v[0], v[1], v[2]); out.c.push(tone.r * v[3], tone.g * v[3], tone.b * v[3]);
+      out.s.push(seed); out.b.push(base); out.h.push(-1, 20);
+    }
+  }
+}
 function sliceGroup(geo, gi) {
   const grp = geo.groups[gi], out = new THREE.BufferGeometry();
   for (const [name, attr] of Object.entries(geo.attributes)) {
@@ -2351,6 +2376,23 @@ for (const b of S.buildings) {
   wall.setAttribute("aSeed", new THREE.BufferAttribute(new Float32Array(wp.count).fill(0.05 + 0.9 * hash01(b.r[0][0] * 0.37, b.r[0][1] * 0.53)), 1));
   wall.setAttribute("aBase", new THREE.BufferAttribute(new Float32Array(wp.count).fill(sumG / b.r.length), 1));
   if (b.k === "farm") farmWalls.push(wall); else wallGeos.push(wall);
+  if (!open && !pitched && b.k !== "farm" && b.h >= 4) {
+    let ring = b.r.map(([x, y]) => new THREE.Vector2(x, y));
+    if (THREE.ShapeUtils.isClockWise(ring)) ring = ring.reverse();
+    if (THREE.ShapeUtils.area(ring) >= 80) {
+      const o = { p: [], c: [], s: [], b: [], h: [] }, roofY = minG - 1 + h;
+      parapetQuads(ring, roofY - 0.1, roofY + THREE.MathUtils.clamp(0.08 * b.h + 0.3, 0.6, 1.1), tone, wall.attributes.aSeed.getX(0), sumG / b.r.length, o);
+      const pg = new THREE.BufferGeometry(); // exactly the walls' attributes, or the merge fails
+      pg.setAttribute("position", new THREE.Float32BufferAttribute(o.p, 3));
+      pg.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array((o.p.length / 3) * 2), 2));
+      pg.setAttribute("color", new THREE.Float32BufferAttribute(o.c, 3));
+      pg.setAttribute("aSeed", new THREE.Float32BufferAttribute(o.s, 1));
+      pg.setAttribute("aBase", new THREE.Float32BufferAttribute(o.b, 1));
+      pg.setAttribute("aH", new THREE.Float32BufferAttribute(o.h, 2));
+      pg.computeVertexNormals();
+      wallGeos.push(pg);
+    }
+  }
   if (a && roofGeos[a[0]]) roofGeos[a[0]].push(roof); else plainRoofs.push(roof);
   g.dispose();
 }
@@ -3168,7 +3210,10 @@ async function loadCity() {
     } else if (use === 3) {
       tankCol.copy(col).lerp(wallTone, 0.35);
       for (let k = 0; k < n; k++) plainQuad(pts[k], pts[(k + 1) % n], lo_, eave, tankCol);
-    } else for (let k = 0; k < n; k++) wallQuad(pts[k], pts[(k + 1) % n], lo_, eave, wcol, seed, gs[k], gs[(k + 1) % n], meanG);
+    } else {
+      for (let k = 0; k < n; k++) wallQuad(pts[k], pts[(k + 1) % n], lo_, eave, wcol, seed, gs[k], gs[(k + 1) % n], meanG);
+      if (!rk && !house) parapetQuads(pts, top - 0.1, top + THREE.MathUtils.clamp(0.08 * h + 0.3, 0.6, 1.1), wcol, seed, meanG, { p: wp, c: wc, s: ws, b: wb, h: wh });
+    }
     // the roof surface, as triangles in map coordinates
     let tris; // flat list of [x, y(height), z, mapX, mapY]
     if (rk) {
