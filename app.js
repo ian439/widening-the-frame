@@ -55,7 +55,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261130f"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261130g"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
@@ -1746,7 +1746,7 @@ function updateCrops(dt) {
 const QT = {
   l1Texel: (C.xmax - C.xmin) / 2 / 4096,
   roots: [], group: new THREE.Group(), has: {}, idx: null, l1: null, n1: 2, inset: 60,
-  seg: PHONE ? 16 : 24, budget: PHONE ? 40 : 170, maxL: PHONE ? 6 : 7,
+  seg: PHONE ? 16 : 24, budget: PHONE ? 40 : 210, maxL: PHONE ? 6 : 8, // level 8: 12 cm photos over central Santa Cruz
   loaded: 0, busy: 0, max: 6, queue: [], uploads: [], stamp: 0, drawn: [],
 };
 QT.group.name = "cityTiles";
@@ -1781,7 +1781,7 @@ function qtCanSplit(n) {
   return false;
 }
 function qtGeometry(n) {
-  const s = n.L >= 6 && !PHONE ? 32 : QT.seg, N = s + 1, sp = n.size / s, skirt = Math.max(6, n.size * 0.012);
+  const s = n.L >= 8 ? 16 : n.L >= 6 && !PHONE ? 32 : QT.seg, N = s + 1, sp = n.size / s, skirt = Math.max(6, n.size * 0.012);
   const pos = [], nor = [], uv = [], idx = [];
   const inset = QT.inset;
   const hAt = (x, y) => {
@@ -4486,7 +4486,7 @@ $("#aboutBtn").addEventListener("click", () => {
     <li>Drag to look around, scroll or pinch to zoom, right-drag or two-finger drag to move.</li>
     <li>Turn layers on and off at the top right of the map. The Return button brings back the stop's view.</li></ul>
     <h3>Map data</h3>
-    <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 25 cm per pixel), streamed in as you fly closer. Every building's roof is its own photo from that flight. Whether a roof is flat, gabled or hipped is read from the light on it in the photo, an estimate, and wall colours on houses are illustrative.</li><li>The wharf, harbour jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors). The lighthouse at Lighthouse Point and the Boardwalk's beach arcade are simple hand models, not scans.</li></ul>
+    <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 12 cm per pixel in central Santa Cruz), streamed in as you fly closer. Every building's roof is its own photo from that flight. Whether a roof is flat, gabled or hipped is read from the light on it in the photo, an estimate, and wall colours on houses are illustrative.</li><li>The wharf, harbour jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors). The lighthouse at Lighthouse Point and the Boardwalk's beach arcade are simple hand models, not scans.</li></ul>
     <h3>References</h3>
     <ul class="refs">${REFERENCES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   overlayOpener = $("#aboutBtn");
