@@ -486,63 +486,112 @@ const treeBytes = await (async () => {
 function makeCanvas(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return [c, c.getContext("2d")]; }
 let aseed = 5;
 const arnd = () => (aseed = (aseed * 16807) % 2147483647) / 2147483647;
+// Foliage art: 2 x 2 atlases (a card picks one cell), drawn grey and tinted per tree. Phones draw them at half size.
+const greyS = (v) => { v = Math.max(0, Math.min(255, Math.round(v))); return `rgb(${v},${v},${v})`; };
+// conifer: each 512 x 1024 cell is one branch, a curved axis with flat two-ranked redwood sprays fanning out to fill the
+// card's visible trapezoid (u 0.42-0.58 at the base, 0-1 at the tip); outer tips light, inner and lower foliage darker
 function sprayTexture() {
-  // a redwood / fir branch seen from above: a main axis with flat sprays of short needles; base at the bottom, tip at the top
-  const W = 512, H = 1024, [c, g] = makeCanvas(W, H);
+  const CW = 512, CH = 1024, k = PHONE ? 0.5 : 1, [c, g] = makeCanvas(CW * 2 * k, CH * 2 * k);
+  if (PHONE) g.scale(0.5, 0.5);
   g.lineCap = "round";
-  const grey = (v) => `rgb(${v},${v},${v})`;
-  const needles = (x0, y0, x1, y1, len) => {
-    const n = Math.max(3, Math.floor(Math.hypot(x1 - x0, y1 - y0) / 5));
-    const ang = Math.atan2(y1 - y0, x1 - x0);
-    for (let i = 0; i < n; i++) {
-      const t = i / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, l = len * (1 - t * 0.55) * (0.75 + arnd() * 0.5);
-      for (const side of [-1, 1]) {
-        const a = ang + side * (1.05 + arnd() * 0.35);
-        g.strokeStyle = grey(140 + Math.floor(arnd() * 115));
-        g.lineWidth = 3 + arnd() * 1.6;
-        g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+  for (let cell = 0; cell < 4; cell++) {
+    const ox = (cell & 1) * CW, oy = (cell >> 1) * CH;
+    g.save(); g.translate(ox, oy);
+    g.beginPath(); g.rect(8, 8, CW - 16, CH - 16); g.clip();
+    const yOf = (v) => CH - 10 - v * (CH - 24);                 // v: 0 at the trunk (cell bottom) .. 1 at the tip (cell top)
+    const vOf = (y) => (CH - 10 - y) / (CH - 24);
+    const hw = (v) => CW * (0.08 + 0.42 * v) - 12;              // half-width of the card's visible trapezoid at v
+    const axX = (v) => CW / 2 + Math.sin(v * 2.2 + cell) * 14 * v;
+    const inside = (x, y) => { const v = vOf(y); return v > 0.01 && v < 0.985 && Math.abs(x - axX(v)) < hw(v); };
+    const shade = (x, y) => { const v = vOf(y); return 120 + 115 * Math.min(1, Math.max(0, 0.12 + 0.5 * v + 0.42 * Math.abs(x - axX(v)) / Math.max(30, hw(v)) + (arnd() - 0.5) * 0.18)); };
+    // one flat spray: a short rachis with two-ranked needles; one path per half-spray (inner darker, outer lighter)
+    const spray = (x0, y0, ang, len) => {
+      const steps = Math.max(4, Math.floor(len / (2.4 + arnd() * 1.0)));
+      const mxp = x0 + Math.cos(ang) * len * 0.5, myp = y0 + Math.sin(ang) * len * 0.5;
+      const pIn = new Path2D(), pOut = new Path2D();
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps, x = x0 + Math.cos(ang) * len * t, y = y0 + Math.sin(ang) * len * t;
+        if (!inside(x, y)) break;
+        const l = (7 + arnd() * 6) * Math.pow(Math.sin(Math.PI * (0.15 + 0.8 * t)), 0.7);
+        for (const sd of [-1, 1]) {
+          if (arnd() < 0.06) continue;
+          const a = ang + sd * (1.0 + arnd() * 0.4), ex = x + Math.cos(a) * l, ey = y + Math.sin(a) * l;
+          const pp = t < 0.5 ? pIn : pOut; pp.moveTo(x, y); pp.lineTo(ex, ey);
+        }
+      }
+      const sh = shade(mxp, myp);
+      g.lineWidth = 2.3; g.strokeStyle = greyS(sh - 14); g.stroke(pIn); g.strokeStyle = greyS(sh + 10); g.stroke(pOut);
+    };
+    // a branchlet: curved stem from the axis toward the trapezoid edge, sprays alternating along it (a foliage pad)
+    const branchlet = (v0, side) => {
+      const v1 = Math.min(0.95, v0 + 0.05 + arnd() * 0.09);
+      const x0 = axX(v0), y0 = yOf(v0), x1 = axX(v1) + side * hw(v1) * (0.8 + arnd() * 0.15), y1 = yOf(v1);
+      const mx = (x0 + x1) / 2 + side * 10, my = (y0 + y1) / 2 + 25;
+      const P = (t) => [(1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * mx + t * t * x1, (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * my + t * t * y1];
+      g.strokeStyle = greyS(105); g.lineWidth = 3.5;
+      g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(mx, my, x1, y1); g.stroke();
+      const blen = Math.hypot(x1 - x0, y1 - y0), n = Math.max(3, Math.floor(blen / (6 + arnd() * 3)));
+      let gap = 0;
+      for (let i = 1; i <= n; i++) {
+        const t = i / n, [x, y] = P(t), [xa, ya] = P(Math.min(1, t + 0.02)), ang = Math.atan2(ya - y, xa - x);
+        if (gap > 0) { gap--; continue; }
+        if (arnd() < 0.07) { gap = 1 + Math.floor(arnd() * 3); continue; } // holes between sprays
+        const env = Math.pow(Math.sin(Math.PI * (0.1 + 0.85 * t)), 0.6), len = (44 + arnd() * 46) * env;
+        const sd = i % 2 ? 1 : -1;
+        spray(x, y, ang + sd * (0.55 + arnd() * 0.4), len);
+        if (arnd() < 0.5) spray(x, y, ang + (arnd() - 0.5) * 0.3, len * 0.6);
+      }
+      spray(x1, y1, Math.atan2(y1 - my, x1 - mx), 24 + arnd() * 14);
+    };
+    g.strokeStyle = greyS(100); g.lineWidth = 7;
+    g.beginPath(); g.moveTo(axX(0), yOf(0)); for (let v = 0.05; v <= 0.96; v += 0.05) g.lineTo(axX(v), yOf(v)); g.stroke();
+    const m = 9 + Math.floor(arnd() * 4);
+    for (let j = 0; j < m; j++) { const v0 = 0.04 + ((j + 0.1 + arnd() * 0.8) / m) * 0.84; if (arnd() < 0.12) continue; branchlet(v0, j % 2 ? 1 : -1); if (arnd() < 0.7) branchlet(v0 + 0.02, j % 2 ? -1 : 1); }
+    for (let v = 0.12; v < 0.95; v += 0.03 + arnd() * 0.03) spray(axX(v), yOf(v), -Math.PI / 2 + (arnd() - 0.5) * 1.6, 22 + arnd() * 18);
+    g.restore();
+  }
+  return c;
+}
+// broadleaf: each 512 x 512 cell is one dense, ragged leaf clump, lit at the top and rim, darker low in the centre,
+// with twig stubs below (the card UVs put the canvas top at the card top)
+function leafTexture() {
+  const CW = 512, k = PHONE ? 0.5 : 1, [c, g] = makeCanvas(CW * 2 * k, CW * 2 * k);
+  if (PHONE) g.scale(0.5, 0.5);
+  for (let cell = 0; cell < 4; cell++) {
+    const ox = (cell & 1) * CW, oy = (cell >> 1) * CW;
+    g.save(); g.translate(ox, oy);
+    g.beginPath(); g.rect(8, 8, CW - 16, CW - 16); g.clip();
+    // several overlapping sub-clumps, not one disc: the card's outline breaks up into lobes and gaps
+    const cx = CW / 2, cy = CW / 2 + 8, R = CW * 0.44 - 8;
+    g.lineCap = "round";
+    for (let q = 0; q < 3; q++) { g.strokeStyle = greyS(95); g.lineWidth = 6 - q; const x = cx + (arnd() - 0.5) * 120; g.beginPath(); g.moveTo(x, CW - 10); g.quadraticCurveTo(x + (arnd() - 0.5) * 60, CW * 0.75, cx + (arnd() - 0.5) * 160, cy + (arnd() - 0.3) * 60); g.stroke(); }
+    const subs = [];
+    const ns = 5 + Math.floor(arnd() * 3);
+    for (let j = 0; j < ns; j++) {
+      const a = arnd() * Math.PI * 2, d = (j === 0 ? 0.08 : 0.3 + arnd() * 0.28) * R;
+      subs.push({ x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d * 0.85 - 0.08 * R, r: R * (j === 0 ? 0.56 : 0.38 + arnd() * 0.16), ph: arnd() * 6.28 });
+    }
+    for (const sc of subs) {
+      const n = Math.round(1900 * (sc.r / R) ** 2 * 3.6);
+      for (let i = 0; i < n; i++) {
+        const a = arnd() * Math.PI * 2, rr = Math.sqrt(arnd());
+        const edge = sc.r * (0.9 + 0.1 * Math.sin(4 * a + sc.ph) + 0.06 * Math.sin(9 * a + sc.ph * 2));
+        if (arnd() < 0.08 + 0.35 * rr ** 6) continue;  // gaps, thinning to a ragged rim
+        const x = sc.x + Math.cos(a) * edge * rr, y = sc.y + Math.sin(a) * edge * rr;
+        if (Math.hypot(x - cx, y - cy) > R) continue;
+        const up = (cy - y) / R, sv = 0.5 + 0.34 * up + 0.22 * rr + (arnd() - 0.5) * 0.22; // lit top and outer leaves
+        g.fillStyle = greyS(110 + 125 * Math.min(1, Math.max(0, sv)));
+        const L = 8 + arnd() * 6, Wd = 3.5 + arnd() * 3, rot = a + (arnd() - 0.5) * 1.8;
+        g.beginPath(); g.ellipse(x, y, L, Wd, rot, 0, Math.PI * 2); g.fill();
       }
     }
-  };
-  const cx = W / 2;
-  g.strokeStyle = grey(110); g.lineWidth = 8;
-  g.beginPath(); g.moveTo(cx, H - 6); g.lineTo(cx + 6, 20); g.stroke();
-  for (let t = 0.04; t < 0.97; t += 0.045) {
-    const y = H - 6 - t * (H - 30), x = cx + t * 6;
-    const span = (1 - t * 0.72) * W * 0.46 * (0.8 + arnd() * 0.35);
-    for (const side of [-1, 1]) {
-      const a = -Math.PI / 2 + side * (0.95 + arnd() * 0.25);
-      const x1 = x + Math.cos(a) * span, y1 = y + Math.sin(a) * span * 0.75;
-      g.strokeStyle = grey(120); g.lineWidth = 4;
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x1, y1); g.stroke();
-      needles(x, y, x1, y1, 26);
-    }
-  }
-  needles(cx, H - 6, cx + 6, 20, 30);
-  return c;
-}
-function leafTexture() {
-  // an oak / bay leaf cluster: clumps of small glossy leaves with twigs
-  const W = 1024, [c, g] = makeCanvas(W, W);
-  const clumps = 9;
-  g.strokeStyle = "rgb(110,110,110)"; g.lineWidth = 5;
-  for (let k = 0; k < clumps; k++) {
-    const a = arnd() * Math.PI * 2, d = 120 + arnd() * 260;
-    const cxx = W / 2 + Math.cos(a) * d, cyy = W / 2 + Math.sin(a) * d;
-    g.beginPath(); g.moveTo(W / 2, W / 2); g.lineTo(cxx, cyy); g.stroke();
-    for (let i = 0; i < 70; i++) {
-      const r = Math.abs((arnd() + arnd() + arnd()) / 3 - 0.5) * 2 * 120;
-      const b = arnd() * Math.PI * 2;
-      const x = cxx + Math.cos(b) * r, y = cyy + Math.sin(b) * r;
-      const v = 120 + Math.floor(arnd() * 135);
-      g.fillStyle = `rgb(${v},${v},${v})`;
-      g.beginPath();
-      g.ellipse(x, y, 20 + arnd() * 12, 9 + arnd() * 6, arnd() * Math.PI, 0, Math.PI * 2);
-      g.fill();
-    }
+    g.restore();
   }
   return c;
 }
+// which atlas cell a card shows: from its own sequence (rnd() would reshape every tree), one 0.5 x 0.5 window each
+const atlasCells = (seed0) => { let cs = seed0; return () => { cs = (cs * 16807) % 2147483647; const q = cs % 4; return [(q & 1) * 0.5, (q >> 1) * 0.5]; }; };
+const cuv = (uvs, [ou, ov]) => uvs.map((x, i) => (i % 2 ? ov : ou) + x * 0.5);
 function foliageTex(canvas) {
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -581,6 +630,7 @@ const nrm = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return [x / l, y 
 // irr (0..1) makes a real-looking individual: uneven whorls, missing branches, a crown heavier on one side
 function coniferCards(tiers, per, base = 0.15, span = 0.8, width = 1, irr = 0, leader = true, asp = 6) {
   const B = cardBuilder();
+  const cell = atlasCells(7 + tiers * 131 + per * 17 + Math.round(irr * 1000));
   const leanA = rnd() * Math.PI * 2, leanK = irr * 0.38;
   for (let i = 0; i < tiers; i++) {
     const f = THREE.MathUtils.clamp((i + 0.5 + (rnd() - 0.5) * irr * 0.7) / tiers, 0.02, 0.98);
@@ -597,13 +647,13 @@ function coniferCards(tiers, per, base = 0.15, span = 0.8, width = 1, irr = 0, l
       const n = nrm(dx * 0.7, 0.72, dz * 0.7);
       B.quad([px * wB, yb, pz * wB], [-px * wB, yb, -pz * wB],
              [dx * L - px * wT, yt - tilt, dz * L - pz * wT], [dx * L + px * wT, yt + tilt, dz * L + pz * wT],
-             n, [0.42, 0, 0.58, 0, 1, 1, 0, 1]);
+             n, cuv([0.42, 0, 0.58, 0, 1, 1, 0, 1], cell()));
     }
   }
   // the leader: two crossed sprays standing up at the top (old redwoods often lose theirs)
   if (leader) for (const a of [0, Math.PI / 2]) {
     const px = Math.cos(a) * 0.09, pz = Math.sin(a) * 0.09;
-    B.quad([-px, 0.8, -pz], [px, 0.8, pz], [px * 0.5, 1.0, pz * 0.5], [-px * 0.5, 1.0, -pz * 0.5], [0, 1, 0], [0, 0, 1, 0, 1, 1, 0, 1]);
+    B.quad([-px, 0.8, -pz], [px, 0.8, pz], [px * 0.5, 1.0, pz * 0.5], [-px * 0.5, 1.0, -pz * 0.5], [0, 1, 0], cuv([0, 0, 1, 0, 1, 1, 0, 1], cell()));
   }
   return B.build();
 }
@@ -628,6 +678,7 @@ function makeBlobs(n) {
 let BLOBS = makeBlobs(4);
 function broadleafCards(blobs, per) {
   const B = cardBuilder();
+  const cell = atlasCells(11 + blobs * 97 + per);
   for (const { s, c } of BLOBS.slice(0, blobs)) {
     for (let k = 0; k < per; k++) {
       // directions biased upward and outward (light-seeking)
@@ -640,7 +691,7 @@ function broadleafCards(blobs, per) {
       const n = nrm(dx, dy + 0.35, dz);
       B.quad([p[0] - ux * q - vx * q, p[1] - vy * q, p[2] - uz * q - vz * q], [p[0] + ux * q - vx * q, p[1] - vy * q, p[2] + uz * q - vz * q],
              [p[0] + ux * q + vx * q, p[1] + vy * q, p[2] + uz * q + vz * q], [p[0] - ux * q + vx * q, p[1] + vy * q, p[2] - uz * q + vz * q],
-             n, [0, 0, 1, 0, 1, 1, 0, 1]);
+             n, cuv([0, 1, 1, 1, 1, 0, 0, 0], cell())); // flipped: the canvas top (lit rim) at the card top
     }
   }
   return B.build();
