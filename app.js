@@ -55,7 +55,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261130d"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261130e"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
@@ -2946,7 +2946,7 @@ async function buildStructures() {
     rock.customProgramCacheKey = () => "jettyRock-boulders-wet";
   }
   const concrete = landShader(lam({ color: 0xb4afa6 }), "bridgeConcrete", 1);
-  const asphalt = landShader(lam({ color: 0x55534f }), "bridgeAsphalt", 1);
+  const asphalt = landShader(lam({ color: 0xa9a48f }), "bridgeAsphalt", 1); // the photo's median road deck
   const steel = landShader(lam({ color: 0x5a5148 }), "bridgeRail", 1);
   // footbridge railings: see-through steel (7 cm posts every 1.8 m, top/bottom rails, 2 cm pickets 11 cm apart) painted
   // into an alpha texture on one vertical quad per side, alpha-tested like the tree cards. One bay = 256 x 128 texels.
@@ -3046,43 +3046,115 @@ async function buildStructures() {
       }
     }
   }
-  // bridges: a level-ish deck from bank to bank
-  for (const b of SJ.bridges || []) {
-    const l = b.l;
+  // bridges: whole decks (tools/bridge_decks.py chains each bridge's OSM pieces and folds its carriageways and sidewalks
+  // into one deck with real edge widths), level from bank to bank and run on to meet the street, on columns or bents.
+  // Road decks carry their own 0.24 m photo (lanes, cars) where it isn't hidden by trees; a soft shade lies under them.
+  const decks = SJ.decks || (SJ.bridges || []).map((b) => ({ l: b.l, eL: b.w / 2, eR: b.w / 2, k: b.k, n: b.n, w: b.w }));
+  const deckTex = await Promise.all((SJ.deckPages || []).map((f) => loadBitmapTex(DV("data/" + f)).catch(() => null)));
+  for (const t of deckTex) if (t) { renderer.initTexture(t); t.image?.close?.(); }
+  const photoTop = deckTex.map(() => ({ p: [], uv: [] })), shadeP = [];
+  for (const d of decks) {
+    // resample the centreline into pieces of at most 4 m
+    let l = [];
+    for (let i = 0; i < d.l.length - 1; i++) {
+      const a = d.l[i], c = d.l[i + 1], n = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1]) / 4));
+      for (let k = 0; k < n; k++) l.push([a[0] + ((c[0] - a[0]) * k) / n, a[1] + ((c[1] - a[1]) * k) / n]);
+    }
+    l.push(d.l[d.l.length - 1]);
     if (l.length < 2) continue;
+    // each end: the street level just beyond it; run the deck on while the ground is still below that (closes the notch)
+    const hEnd = (p, u) => Math.max(gAt(p[0], p[1]), gAt(p[0] + u[0] * 3, p[1] + u[1] * 3), gAt(p[0] + u[0] * 6, p[1] + u[1] * 6)) + 0.35;
+    const out = (p, q) => { const dx = p[0] - q[0], dy = p[1] - q[1], L = Math.hypot(dx, dy) || 1; return [dx / L, dy / L]; };
+    const u0 = out(l[0], l[1]), u1 = out(l[l.length - 1], l[l.length - 2]);
+    const h0 = hEnd(l[0], u0), h1 = hEnd(l[l.length - 1], u1);
+    for (let s = 1; s <= 8 && gAt(l[0][0] + u0[0] * s, l[0][1] + u0[1] * s) < h0 - 0.55; s++) l.unshift([l[0][0] + u0[0], l[0][1] + u0[1]]);
+    for (let s = 1; s <= 8; s++) { const e = l[l.length - 1], q = [e[0] + u1[0], e[1] + u1[1]]; if (gAt(q[0], q[1]) >= h1 - 0.55) break; l.push(q); }
     let total = 0; const cum = [0];
     for (let i = 1; i < l.length; i++) { total += Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]); cum.push(total); }
     if (total < 6) continue;
-    const h0 = gAt(...l[0]) + 0.35, h1 = gAt(...l[l.length - 1]) + 0.35;
-    const yAt = (t) => h0 + (h1 - h0) * (t / total);
-    const w = b.w, th = b.k === "foot" ? 0.5 : 1.3;
+    // per point: left normal, and the deck top (level-ish, never under the ground at either edge)
+    const nrm = l.map((p, i) => { const a = l[Math.max(0, i - 1)], c = l[Math.min(l.length - 1, i + 1)], dx = c[0] - a[0], dy = c[1] - a[1], L = Math.hypot(dx, dy) || 1; return [-dy / L, dx / L]; });
+    const th = d.k === "foot" ? 0.5 : 1.3;
+    const top = l.map((p, i) => {
+      const n = nrm[i], gc = Math.max(gAt(p[0], p[1]), gAt(p[0] + n[0] * d.eL, p[1] + n[1] * d.eL), gAt(p[0] - n[0] * d.eR, p[1] - n[1] * d.eR));
+      return Math.max(h0 + (h1 - h0) * (cum[i] / total), gc + 0.35);
+    });
+    let clear = 0; l.forEach((p, i) => { clear = Math.max(clear, top[i] - gAt(p[0], p[1])); });
+    if (clear < th + 1) continue; // approach slabs and junction stubs: the road on the ground already shows them
+    const E = (i, off) => [l[i][0] + nrm[i][0] * off, l[i][1] + nrm[i][1] * off];
+    const topArr = d.k === "foot" ? conP : d.k === "rail" ? railP : asphP;
     for (let i = 0; i < l.length - 1; i++) {
-      slab(b.k === "foot" ? conP : asphP, conP, l[i], l[i + 1], w, yAt(cum[i]), yAt(cum[i + 1]), th);
-      // parapets / railings either side
-      const dx = l[i + 1][0] - l[i][0], dy = l[i + 1][1] - l[i][1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
-      for (const sgn of [-1, 1]) {
-        const o = sgn * (w / 2 - 0.12), a = [l[i][0] + nx * o, l[i][1] + ny * o], c = [l[i + 1][0] + nx * o, l[i + 1][1] + ny * o];
-        if (b.k === "foot") { // pickets you can see through, under a 7 cm cap rail (u from the centreline: posts line up)
-          const y0 = yAt(cum[i]), y1 = yAt(cum[i + 1]), u0 = cum[i] / 1.8, u1 = cum[i + 1] / 1.8;
-          pickP.push(a[0], y0, -a[1], c[0], y1, -c[1], c[0], y1 + 1.03, -c[1], a[0], y0, -a[1], c[0], y1 + 1.03, -c[1], a[0], y0 + 1.03, -a[1]);
-          pickUV.push(u0, 0, u1, 0, u1, 1, u0, 0, u1, 1, u0, 1);
-          slab(railP, railP, a, c, 0.07, y0 + 1.1, y1 + 1.1, 0.07);
+      const A = E(i, d.eL), B = E(i + 1, d.eL), Cc = E(i + 1, -d.eR), D = E(i, -d.eR);
+      const tA = top[i], tB = top[i + 1];
+      const v = (q, y) => [q[0], y, -q[1]];
+      quad(topArr, v(D, tA), v(Cc, tB), v(B, tB), v(A, tA));                  // deck top (same order as slab())
+      quad(conP, v(A, tA), v(B, tB), v(B, tB - th), v(A, tA - th));           // sides
+      quad(conP, v(Cc, tB), v(D, tA), v(D, tA - th), v(Cc, tB - th));
+      quad(conP, v(D, tA - th), v(A, tA - th), v(B, tB - th), v(Cc, tB - th)); // underside
+      // the deck's own photo, a hair above the solid top
+      if (d.ph && deckTex[d.ph[0]]) {
+        const P = photoTop[d.ph[0]], box = d.ph.slice(5, 9), uv = d.ph.slice(1, 5);
+        const at = (q) => { const x = THREE.MathUtils.clamp(q[0], box[0], box[2]), y = THREE.MathUtils.clamp(q[1], box[1], box[3]); return [uv[0] + ((x - box[0]) / (box[2] - box[0])) * (uv[2] - uv[0]), uv[1] + ((y - box[1]) / (box[3] - box[1])) * (uv[3] - uv[1])]; };
+        for (const [q, y] of [[D, tA], [Cc, tB], [B, tB], [D, tA], [B, tB], [A, tA]]) { P.p.push(q[0], y + 0.05, -q[1]); P.uv.push(...at(q)); }
+      }
+      // parapets or railings at both edges
+      for (const off of [d.eL - 0.12, -(d.eR - 0.12)]) {
+        const a = E(i, off), c = E(i + 1, off);
+        if (d.k === "foot") {
+          const u0_ = cum[i] / 1.8, u1_ = cum[i + 1] / 1.8;
+          pickP.push(a[0], tA, -a[1], c[0], tB, -c[1], c[0], tB + 1.03, -c[1], a[0], tA, -a[1], c[0], tB + 1.03, -c[1], a[0], tA + 1.03, -a[1]);
+          pickUV.push(u0_, 0, u1_, 0, u1_, 1, u0_, 0, u1_, 1, u0_, 1);
+          slab(railP, railP, a, c, 0.07, tA + 1.1, tB + 1.1, 0.07);
         } else {
-          const rh = b.k === "rail" ? 0.6 : 0.85;
-          slab(conP, conP, a, c, 0.25, yAt(cum[i]) + rh, yAt(cum[i + 1]) + rh, rh);
+          const rh = d.k === "rail" ? 0.6 : 0.85;
+          slab(conP, conP, a, c, 0.25, tA + rh, tB + rh, rh);
         }
       }
+      // a soft shade on the river or ground under the deck
+      const gA = gAt(l[i][0], l[i][1]), gB = gAt(l[i + 1][0], l[i + 1][1]);
+      if (tA - th - gA > 1 && tB - th - gB > 1) {
+        const SA = E(i, d.eL + 0.5), SB = E(i + 1, d.eL + 0.5), SC = E(i + 1, -(d.eR + 0.5)), SD = E(i, -(d.eR + 0.5));
+        const yy = (q) => Math.max(gAt(q[0], q[1]), SEA_Y) + 0.3;
+        quad(shadeP, [SD[0], yy(SD), -SD[1]], [SC[0], yy(SC), -SC[1]], [SB[0], yy(SB), -SB[1]], [SA[0], yy(SA), -SA[1]]);
+      }
     }
-    // columns where the deck stands well above the ground
-    for (let t = 14; t < total - 8; t += b.k === "rail" ? 9 : 26) {
+    // end caps, down to the ground
+    for (const [i, s0] of [[0, 1], [l.length - 1, -1]]) {
+      const A = E(i, d.eL), D = E(i, -d.eR), g = gAt(l[i][0], l[i][1]) - 0.5, t = top[i];
+      const cap = [[A[0], t, -A[1]], [D[0], t, -D[1]], [D[0], g, -D[1]], [A[0], g, -A[1]]];
+      quad(conP, ...cap); quad(conP, cap[3], cap[2], cap[1], cap[0]); void s0;
+    }
+    // columns (one, or a bent across a wide road deck) where the deck stands well above the ground
+    const wide = d.k === "road" && d.eL + d.eR > 12, nb = wide ? Math.max(2, Math.round((d.eL + d.eR) / 9)) : 1;
+    for (let t = 14; t < total - 8; t += d.k === "rail" ? 9 : 26) {
       let i = 0; while (i < l.length - 2 && cum[i + 1] < t) i++;
-      const f = (t - cum[i]) / Math.max(1e-6, cum[i + 1] - cum[i]), x = l[i][0] + (l[i + 1][0] - l[i][0]) * f, y = l[i][1] + (l[i + 1][1] - l[i][1]) * f;
-      const top = yAt(t) - th, gy = gAt(x, y);
-      // a column stands on the ground under the deck (or on the river bed, a little below the water)
-      // footbridges stand on slim dark steel legs; road bridges on concrete piers; the rail trestle on close-set steel bents
-      const steelLeg = b.k !== "road";
-      if (top - gy > 2.5) colM.push([x, y, (gy > SEA_Y ? gy : SEA_Y - 1.1) - 1.5, top, b.k === "rail" ? 0.5 : steelLeg ? 0.45 : Math.min(1.4, w * 0.12), steelLeg ? 1 : 0]);
+      const f = (t - cum[i]) / Math.max(1e-6, cum[i + 1] - cum[i]);
+      const cx = l[i][0] + (l[i + 1][0] - l[i][0]) * f, cy = l[i][1] + (l[i + 1][1] - l[i][1]) * f, n = nrm[i];
+      const tt = top[i] + (top[i + 1] - top[i]) * f - th, steelLeg = d.k !== "road", mid = (d.eL - d.eR) / 2, span = (d.eL + d.eR) * 0.7;
+      for (let k = 0; k < nb; k++) {
+        const off = nb === 1 ? mid : mid - span / 2 + (span * k) / (nb - 1), x = cx + n[0] * off, y = cy + n[1] * off, gy = gAt(x, y);
+        if (tt - gy > 2.5) colM.push([x, y, (gy > SEA_Y ? gy : SEA_Y - 1.1) - 1.5, tt, d.k === "rail" ? 0.5 : steelLeg ? 0.45 : wide ? 0.7 : Math.min(1.4, (d.eL + d.eR) * 0.12), steelLeg ? 1 : 0]);
+      }
     }
+  }
+  photoTop.forEach((P, k) => {
+    if (!P.p.length || !deckTex[k]) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(P.p, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(P.uv, 2));
+    g.computeVertexNormals();
+    // the city's photo-roof program (no new shader)
+    const m = new THREE.Mesh(g, landShader(lam({ map: deckTex[k], side: THREE.DoubleSide }), "cityRoofsPhoto", 1, 0, { leak: 0.4, photo: 1 }));
+    m.receiveShadow = !PHONE;
+    scene.add(m);
+  });
+  if (shadeP.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(shadeP, 3));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, landShader(lam({ color: 0x1b1e17, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }), "bridgeShade", 1));
+    m.renderOrder = 1;
+    scene.add(m);
   }
   const add = (arr, mat, cast = true) => {
     if (!arr.length) return;
