@@ -55,7 +55,7 @@ function sampler(h, cols, rows, xmin, xmax, ymin, ymax) {
     return (h[i] * (1 - fc) + h[i + 1] * fc) * (1 - fr) + (h[i + cols] * (1 - fc) + h[i + cols + 1] * fc) * fr;
   };
 }
-const BUILD = "20261129b"; // bump with every deploy: data files are fetched by this version, never from an old cache
+const BUILD = "20261130a"; // bump with every deploy: data files are fetched by this version, never from an old cache
 const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
@@ -1913,6 +1913,36 @@ setLoading("Adding the coast");
   // waves break where it is actually shallow (beaches, the reef off Lighthouse Point), deep water stays slate blue
   const depthTex = C.depth ? await new THREE.TextureLoader().loadAsync(DV("data/" + C.depth.file)).catch(() => null) : null;
   if (depthTex) { depthTex.colorSpace = THREE.NoColorSpace; depthTex.generateMipmaps = false; depthTex.minFilter = depthTex.magFilter = THREE.LinearFilter; }
+  // wind chop baked once: 48 wave trains from the NW (toward SE +-60 deg), 3-64 cycles per tile. RG = slope, BA = slope^2,
+  // so a texel far off averages to the variance that becomes roughness: a soft glitter path, no blocks, no grain.
+  // A DataTexture, not a PNG: image decoding premultiplies alpha and would wreck RG where BA is near 0.
+  function bakeChop(count = 48, N = 256) {
+    const SL = 0.32, RMS = 0.065, COS = new Float32Array(N);
+    for (let i = 0; i < N; i++) COS[i] = Math.cos((2 * Math.PI * i) / N);
+    let cseed = 20261128; const crnd = () => (cseed = (cseed * 16807) % 2147483647) / 2147483647;
+    const sx = new Float32Array(N * N), sz = new Float32Array(N * N);
+    for (let w = 0; w < count; w++) {
+      const kc = 3 * Math.pow(64 / 3, (w + crnd()) / count);
+      const dir = THREE.MathUtils.degToRad(135 + (crnd() * 2 - 1) * 60);
+      const m = Math.round(kc * Math.sin(dir)), n = Math.round(-kc * Math.cos(dir)); // x east, z south
+      if (!m && !n) continue;
+      const kk = Math.hypot(m, n), amp = Math.pow(kk, -0.3), ax = amp * m / kk, az = amp * n / kk, ph = Math.floor(crnd() * N);
+      for (let j = 0; j < N; j++) { const row = j * N, b0 = n * j + ph;
+        for (let i = 0; i < N; i++) { const c = COS[(m * i + b0) & (N - 1)]; sx[row + i] += c * ax; sz[row + i] += c * az; } }
+    }
+    let ss = 0; for (let k = 0; k < N * N; k++) ss += sx[k] * sx[k] + sz[k] * sz[k];
+    const gain = RMS / Math.sqrt(ss / (2 * N * N)), data = new Uint8Array(N * N * 4);
+    for (let k = 0; k < N * N; k++) {
+      const qx = Math.round((THREE.MathUtils.clamp(sx[k] * gain / SL, -1, 1) * 0.5 + 0.5) * 255);
+      const qz = Math.round((THREE.MathUtils.clamp(sz[k] * gain / SL, -1, 1) * 0.5 + 0.5) * 255);
+      const ex = qx / 255 * 2 - 1, ez = qz / 255 * 2 - 1; // square the STORED slope so mip 0 has zero variance
+      data[k * 4] = qx; data[k * 4 + 1] = qz; data[k * 4 + 2] = Math.round(ex * ex * 255); data[k * 4 + 3] = Math.round(ez * ez * 255);
+    }
+    const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat, THREE.UnsignedByteType);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true; t.anisotropy = MAX_ANISO; t.needsUpdate = true; return t;
+  }
+  const chopTex = bakeChop(PHONE ? 32 : 48);
   const seaMat = landShader(new THREE.MeshStandardMaterial({ color: 0x30566c, roughness: 0.09, metalness: 0, envMapIntensity: 0.7 }), "sea", 1);
   // its own env map, so envMapIntensity above applies (three r170 swaps in scene.environmentIntensity when envMap is null)
   seaMat.envMap = scene.environment;
@@ -1924,26 +1954,25 @@ setLoading("Adding the coast");
       sh.uniforms.uShoreBox = { value: new THREE.Vector4(C.xmin, C.xmax, C.ymin, C.ymax) };
       sh.uniforms.uDepth = { value: depthTex };
       sh.uniforms.uHasDepth = { value: depthTex ? 1 : 0 };
+      sh.uniforms.uChop = { value: chopTex };
       sh.fragmentShader = sh.fragmentShader
         .replace("uniform float uGreen;", `uniform float uGreen;
-          uniform sampler2D uShore; uniform vec4 uShoreBox; uniform sampler2D uDepth; uniform float uHasDepth;
-          // irregular sea: animated value-noise heights at three scales; gradient by finite differences
-          float seaH(vec2 p, float t) {
-            // swell rolling in from the west-northwest, a cross swell and wind chop, broken up by noise turned off the grid
-            vec2 q = mat2(0.8, -0.6, 0.6, 0.8) * p, r = mat2(0.52, 0.85, -0.85, 0.52) * p;
-            float h = sin(dot(p, vec2(0.0112, 0.0047)) + t * 0.62) * 0.5 + sin(dot(p, vec2(-0.0061, 0.0133)) + t * 0.71) * 0.3;
-            h += sin(dot(p, vec2(0.031, -0.018)) + t * 1.3) * 0.13 + sin(dot(p, vec2(-0.024, -0.035)) + t * 1.45) * 0.1;
-            h += vnoise(vec3(q * 0.012, t * 0.10)) * 0.8 + vnoise(vec3(r * 0.047 + 7.0, t * 0.22)) * 0.36 + vnoise(vec3(q * 0.17 + 13.0, t * 0.45)) * 0.12;
-            return h;
+          uniform sampler2D uShore; uniform vec4 uShoreBox; uniform sampler2D uDepth; uniform float uHasDepth; uniform sampler2D uChop;
+          // one long swell train: slope along d, deep-water speed; fades out (into roughness) before crests get under ~3 px apart
+          vec2 swellSlope(vec2 p, float t, vec2 d, float k, float ak, float fp, inout float lost) {
+            float keep = 1.0 - smoothstep(0.12, 0.35, fp * k * 0.15915);
+            lost += 0.5 * ak * ak * (1.0 - keep * keep);
+            return d * (ak * keep * cos(k * dot(p, d) - sqrt(9.81 * k) * t));
           }
-          vec2 waveGrad(vec2 p, float t, float detail) {
-            float e = 1.5;
-            float h0 = seaH(p, t);
-            vec2 g = vec2(seaH(p + vec2(e, 0.0), t) - h0, seaH(p + vec2(0.0, e), t) - h0) / e;
-            return g * 6.0 * detail;
+          // baked chop: slope, and the slope variance its mip level averaged away
+          vec3 chopAt(vec2 uv) {
+            vec4 c = texture2D(uChop, uv);
+            vec2 m = (c.rg * 2.0 - 1.0) * 0.32;
+            return vec3(m, max((c.b + c.a) * 0.1024 - dot(m, m) - 0.0004, 0.0));
           }`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-          roughnessFactor = mix(0.42, roughnessFactor, openW); // a river is murky and moving: no mirror`)
+          roughnessFactor = mix(0.42, roughnessFactor, openW); // a river is murky and moving: no mirror
+          roughnessFactor = mix(roughnessFactor, 0.85, clamp(foam * openW * 1.5, 0.0, 1.0)); // foam is matte: no sky mirror, no glints`)
         .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
           material.specularColor = vec3(0.02); // water (IOR 1.33); MeshStandard's built-in F0 of 0.04 is glass`)
         .replace("#include <lights_fragment_maps>", `#include <lights_fragment_maps>
@@ -1955,21 +1984,37 @@ setLoading("Adding the coast");
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           {
             float dist = length(vWPos - cameraPosition);
-            float fade = 1.0 - smoothstep(400.0, 9000.0, dist);
-            // far swell keeps some slope, so the bay reflects the bluer sky above the horizon instead of a pale mirror
-            vec2 g = waveGrad(vWPos.xz, uTime, mix(0.55, 1.0, fade)) * mix(0.18, 1.0, openW); // rivers and lagoons lie calm
+            vec2 p = vWPos.xz;
+            float fp = max(length(dFdx(p)), length(dFdy(p)));
+            float lost = 0.0;
+            vec2 g = swellSlope(p, uTime, vec2(0.9397, 0.3420), 0.0349, 0.05, fp, lost)   // from 290 deg, 180 m
+                   + swellSlope(p, uTime, vec2(0.8988, 0.4384), 0.0449, 0.04, fp, lost)   // from 296 deg, 140 m
+                   + swellSlope(p, uTime, vec2(0.8480, 0.5299), 0.0571, 0.03, fp, lost);  // from 302 deg, 110 m
+            vec3 c1 = chopAt(p / 41.0 - fract(vec2(0.3536) * uTime / 41.0));
+            vec2 p2 = vec2(0.8192 * p.x - 0.5736 * p.y, 0.5736 * p.x + 0.8192 * p.y);
+            vec3 c2 = chopAt(p2 / 13.0 - fract(vec2(0.6364) * uTime / 13.0));
+            vec2 p3 = vec2(0.6428 * p.x + 0.7660 * p.y, -0.7660 * p.x + 0.6428 * p.y);
+            vec3 c3 = chopAt(p3 / 97.0 - fract(vec2(0.25) * uTime / 97.0));
+            g += c1.xy + 0.7 * vec2(0.8192 * c2.x + 0.5736 * c2.y, -0.5736 * c2.x + 0.8192 * c2.y)
+                       + 0.8 * vec2(0.6428 * c3.x - 0.7660 * c3.y, 0.7660 * c3.x + 0.6428 * c3.y);
+            float calm = mix(0.18, 1.0, openW); // rivers and lagoons lie calm
+            g *= calm;
             vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
-            // specular AA (Tokuyoshi & Kaplanyan 2019): fold sub-pixel wave-normal variance into GGX alpha^2 (three: alpha = roughness^2)
-            vec3 dnx = dFdx(wn), dny = dFdy(wn);
-            float kv = min(0.5 * (dot(dnx, dnx) + dot(dny, dny)), 0.18);
-            roughnessFactor = sqrt(sqrt(pow(roughnessFactor, 4.0) + kv));
             normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
+            // what the pixel can't resolve (swell, chop and normal change across it) becomes roughness: specular AA
+            vec3 ndx = dFdx(wn), ndy = dFdy(wn);
+            float a2 = roughnessFactor * roughnessFactor;
+            a2 = a2 * a2 + (lost + c1.z + 0.49 * c2.z + 0.64 * c3.z) * calm * calm + min(0.5 * (dot(ndx, ndx) + dot(ndy, ndy)), 0.18);
+            roughnessFactor = max(sqrt(sqrt(a2)), mix(0.12, 0.35, smoothstep(150.0, 6000.0, dist)));
           }`)
         .replace("#include <color_fragment>", `#include <color_fragment>
           // distance to the shore: shallow water goes turquoise, and surf rolls in toward the beach
           vec2 suv = vec2((vWPos.x - uShoreBox.x) / (uShoreBox.y - uShoreBox.x), (-vWPos.z - uShoreBox.z) / (uShoreBox.w - uShoreBox.z));
           float inBox = step(0.0, suv.x) * step(suv.x, 1.0) * step(0.0, suv.y) * step(suv.y, 1.0);
-          float sd = mix(600.0, texture2D(uShore, clamp(suv, 0.0, 1.0)).r * 600.0, inBox);
+          vec2 shoreS = texture2D(uShore, clamp(suv, 0.0, 1.0)).rg;
+          float sd = mix(600.0, shoreS.r * 600.0, inBox);
+          float expo = shoreS.g * inBox; // open to the swell: ~1 off the points, ~0 in the coves (tools/shore_expo.py)
+          float sdW = fwidth(sd);        // metres per pixel across the shore (main scope: derivatives need every pixel)
           // open sea or a river? Look about 120 m around: a river or lagoon is narrow, so the water never gets far from a bank
           float openW = 1.0;
           {
@@ -1978,7 +2023,6 @@ setLoading("Adding the coast");
                           max(max(texture2D(uShore, cs + o3).r, texture2D(uShore, cs - o3).r), max(texture2D(uShore, cs + o4).r, texture2D(uShore, cs - o4).r)));
             openW = mix(1.0, smoothstep(0.07, 0.25, m), inBox);
           }
-          float wn = vnoise(vec3(vWPos.xz * 0.06, uTime * 0.25));
           // depth in metres from the sea-floor model (sqrt-encoded 0..60 m); without it, fall back to distance from shore
           float dv = texture2D(uDepth, clamp(suv, 0.0, 1.0)).r;
           float depth = uHasDepth > 0.5 && inBox > 0.5 ? dv * dv * 60.0 : sd * 0.06;
@@ -1987,16 +2031,27 @@ setLoading("Adding the coast");
           vec3 wc = mix(shelfC, deepC, smoothstep(4.0, 26.0, depth));
           wc = mix(sandC, wc, smoothstep(0.4, 2.8, depth));
           diffuseColor.rgb = mix(diffuseColor.rgb, wc, inBox * openW);
-          // waves break in sets and in patches along the shore, wherever the bottom comes up to about 4 m
-          float setN = smoothstep(0.35, 0.75, vnoise(vec3(vWPos.xz * 0.012, uTime * 0.05)));
-          float rows = 0.5 + 0.5 * sin(sd * 0.19 - uTime * 0.9 + wn * 6.0);
-          float surfZone = (1.0 - smoothstep(2.0, 4.5 + wn * 1.5, depth)) * step(0.15, depth + sd * 0.01);
-          float crest = smoothstep(0.86, 0.985, rows) * surfZone * setN;
-          float wash = (1.0 - smoothstep(0.0, 0.9 + wn * 0.6, depth)) * (1.0 - smoothstep(0.0, 14.0, sd)) * mix(0.35, 1.0, setN);
-          float lace = vnoise(vec3(vWPos.xz * 0.35, uTime * 0.3)) * 0.6 + vnoise(vec3(vWPos.xz * 1.3, uTime * 0.5)) * 0.4;
-          float foam = clamp(crest * 0.9 + wash * 0.8, 0.0, 1.0) * smoothstep(0.25, 0.7, lace + 0.2 * crest);
-          // old foam drifting behind the breakers, in faint lace
-          foam = max(foam, (1.0 - smoothstep(3.0, 7.0, depth)) * smoothstep(0.62, 0.8, lace) * 0.25 * setN);
+          // surf: waves break where the real bottom is shallow for the local swell (deeper off exposed points), in sets,
+          // as broken bores moving IN toward the shore, with water churned white against exposed rock
+          float foam = 0.0;
+          if (sd < 400.0 && openW > 0.01) {
+            float wn = vnoise(vec3(vWPos.xz * 0.06, uTime * 0.25));
+            float setN = smoothstep(0.35, 0.75, vnoise(vec3(vWPos.xz * 0.012, uTime * 0.05)));
+            float zoneW = mix(20.0, 65.0, expo), hb = mix(1.2, 3.8, expo);
+            float zone = (uHasDepth > 0.5 && inBox > 0.5) ? 1.0 - smoothstep(hb, hb * 1.3 + wn, depth)
+                                                          : 1.0 - smoothstep(zoneW * 0.5, zoneW, sd + wn * 12.0);
+            // broken waves 60 m apart in ~14 s sets, moving in at ~4.4 m/s: dense at the front, thinning 10-20 m behind it
+            float ph = (sd * 0.105 + uTime * 0.46) / 6.2832 + wn * 0.1;
+            float u = fract(ph);
+            float boreC = smoothstep(0.0, max(sdW * 0.025, 0.02), u) * exp(-u * 5.0) * mix(0.5, 1.0, setN) * zone;
+            float churn = (1.0 - smoothstep(0.0, mix(5.0, 30.0, expo) + wn * 6.0, sd)) * mix(0.55, 0.95, setN) * mix(0.45, 1.0, expo);
+            float cover = max(boreC * 1.25 * mix(0.3, 1.0, expo), churn);
+            // streaks along the shore that churn as they come in, plus fine bubbles that drop out once a pixel is wider than they are
+            float fine = mix(0.5, vnoise(vec3(mat2(0.8, -0.6, 0.6, 0.8) * vWPos.xz * 0.9, uTime * 0.6)), 1.0 - smoothstep(0.35, 0.9, sdW));
+            float tex = vnoise(vec3(vWPos.xz * 0.12, (sd + uTime * 2.0) * 0.45)) * 0.65 + fine * 0.35;
+            foam = max(smoothstep(1.0 - cover, 1.1 - cover, tex), churn * 0.3 * smoothstep(0.3, 0.7, tex));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.2, 0.19), zone * expo * 0.3 * openW); // milky aerated water at exposed breaks
+          }
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.93), foam * openW);
           // river and lagoon water: still, dark and green-brown with what it carries, no surf
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.085, 0.05), (1.0 - openW) * 0.85); // olive runoff`);
