@@ -1056,6 +1056,7 @@ function crossedCards(n) {
   for (let k = 0; k < pp.count; k++) { const v = nrm(pp.getX(k) * 0.55, 0.8, pp.getZ(k) * 0.55); nn.setXYZ(k, v[0], v[1], v[2]); }
   return g;
 }
+const FARPIX = { n: PHONE ? 512 : 1024, pix: null }; // the ring photo, small, for the hill trees' colour (see farPhoto)
 const FAR = {
   geo: { con: crossedCards(2), brd: crossedCards(3) },
   mat: {
@@ -1090,6 +1091,23 @@ const hash01 = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.545
 // the far forest takes its colour from the campus trees themselves (their crowns, measured in the photo, with the same lift),
 // so there is no seam where the 3D campus forest meets the hills around it
 let NEAR_TONE = null;
+// the photo's colour under a guessed hill tree: the brightest green-leaning pixel nearby (skips dry grass, soil, roads,
+// roofs and the sea, which is black in the ring photo); null if there's none
+function farPhoto(x, y) {
+  const P = FARPIX.pix, N = FARPIX.n, n = QT.n1;
+  if (!P) return null;
+  const sz = (C.xmax - C.xmin) / n, c = Math.floor((x - C.xmin) / sz), r = Math.floor((C.ymax - y) / sz);
+  const d = c >= 0 && c < n && r >= 0 && r < n ? P[r * n + c] : null;
+  if (!d) return null;
+  const i = Math.floor(((x - C.xmin - c * sz) / sz) * N), j = Math.floor(((y - (C.ymax - (r + 1) * sz)) / sz) * N);
+  let best = -1, o0 = 0;
+  for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+    const o = (Math.min(N - 1, Math.max(0, j + dj)) * N + Math.min(N - 1, Math.max(0, i + di))) * 4, R = d[o], G = d[o + 1], B = d[o + 2], L = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+    if (G < R * 0.96 || Math.max(R, G, B) >= 150 || L < 8) continue;
+    if (L > best) { best = L; o0 = o; }
+  }
+  return best < 0 ? null : d.subarray(o0, o0 + 3);
+}
 function nearTone() {
   if (NEAR_TONE) return NEAR_TONE;
   const acc = { con: [0, 0, 0, 0], brd: [0, 0, 0, 0] }, n = treeBytes.length / 12, stride = Math.max(1, Math.floor(n / 60000));
@@ -1151,7 +1169,11 @@ function buildFarChunk(ch) {
         TCOLOR.setRGB(pr / 255, pg / 255, pb / 255, THREE.SRGBColorSpace);
         liftCrown(kind);
         TCOLOR.multiplyScalar(FAR_DIM * (0.9 + 0.2 * r0));
-      } else TCOLOR.copy(nearTone()[kind]).multiplyScalar(FAR_DIM * (0.82 + 0.36 * r0));
+      } else {
+        const px = farPhoto(x, y); // a guessed hill tree takes the photo's colour where it stands
+        if (px) { TCOLOR.setRGB(px[0] / 255, px[1] / 255, px[2] / 255, THREE.SRGBColorSpace); liftCrown(kind); TCOLOR.multiplyScalar(FAR_DIM * (0.9 + 0.2 * r0)); }
+        else TCOLOR.copy(nearTone()[kind]).multiplyScalar(FAR_DIM * (0.82 + 0.36 * r0));
+      }
       im.setColorAt(k, TCOLOR);
     });
     im.instanceMatrix.needsUpdate = true;
@@ -1945,6 +1967,12 @@ setLoading("Adding the coast");
     ctxMaps[j * n + i] = map;
   }
   QT.l1 = ctxMaps; QT.n1 = n; QT.inset = inset;
+  // FARPIX reads these bitmaps: keep it ABOVE the close below. Row 0 is the SOUTH edge (decoded with flipY)
+  FARPIX.pix = ctxMaps.map((m) => {
+    const img = m && m.image;
+    if (typeof ImageBitmap === "undefined" || !(img instanceof ImageBitmap) || img.width < FARPIX.n) return null;
+    try { const [, g] = makeCanvas(FARPIX.n, FARPIX.n); g.imageSmoothingQuality = "high"; g.drawImage(img, 0, 0, FARPIX.n, FARPIX.n); return g.getImageData(0, 0, FARPIX.n, FARPIX.n).data; } catch { return null; }
+  });
   for (const t of ctxMaps) { renderer.initTexture(t); t.image?.close?.(); } // on the GPU; free the decoded copies
   QT.idx = await fetch("data/city/index.json?v=" + BUILD).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (QT.idx) for (const [L, list] of Object.entries(QT.idx.levels)) QT.has[L] = new Set(list);
