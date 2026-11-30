@@ -1,5 +1,5 @@
 // Widening the Frame: the story for each stop.
-// EDIT FREELY: the text for every stop.
+// EDIT FREELY: the text for every stop. In body, a string is a sentence; a list ["...", "..."] is bullet points.
 // Places: farm, chadwick, selib (the Produce Pop-Up, outside the Science & Engineering Library). Coordinates are metres
 // from the centre of the map (x east, y north).
 // view: { at: site key or [x, y], dist: metres from target, pitch: degrees above horizontal, heading: degrees (0 = looking north) }
@@ -13,8 +13,12 @@ export const STOPS = [
     eyebrow: "A record of transformation",
     title: "Widening the Frame",
     body: [
-      "I photograph the UCSC Farm for a living. My job is to make it look like a place you want to visit and support.",
-      "This walk starts inside one of those photos and keeps pulling the frame back, one reading at a time, until the map runs out.",
+      "I photograph the UCSC Farm for my job at the Center for Agroecology.",
+      [
+        "Start: one of my usual Farm photos.",
+        "Each stop: the frame pulls back and a reading adds a layer.",
+        "The question: who does the Farm's picture leave out?",
+      ],
     ],
     view: { at: [-20, -420], dist: 3600, pitch: 24, heading: 172 },
     frame: null,
@@ -28,8 +32,8 @@ export const STOPS = [
     eyebrow: "Stop 1 · UCSC Farm",
     title: "The frame I'm paid to make",
     body: [
-      "This is where my pictures usually start: long rows, soft fog light, nobody looking at the camera.",
-      "It's a true picture. It just isn't the whole one.",
+      "My usual shot: long rows, fog light, no people.",
+      "It's true. It's not the whole picture.",
     ],
     media: [
       { type: "photo", src: "media/farm_dahlias.jpg", thumb: "media/farm_dahlias_t.jpg", caption: "Dahlias at the Farm, September 2, 2026", w: 2000, h: 1333 },
@@ -37,7 +41,7 @@ export const STOPS = [
     ],
     captions: {
       then: 'Fog lifting over the fall rows at the UCSC Farm. Come see where your food grows.',
-      now: 'Rows at the UCSC Farm, October 21. Someone planted, weeded and will harvest every one of these, and none of them are in the shot.',
+      now: 'Rows at the UCSC Farm, October 21. Someone planted and weeded every row. None of them are in the shot.',
     },
     view: { at: "farm", dist: 760, pitch: 36, heading: 14 },
     frame: 240,
@@ -50,8 +54,12 @@ export const STOPS = [
     eyebrow: "Stop 2 · UCSC Farm",
     title: "Who's in the rows",
     body: [
-      "Pull back a little and the rows are full of people. Students and apprentices do the planting, the weeding and the harvest.",
-      "Esteva (1992) showed me how the word \"development\" stops meaning progress and starts sorting people into ahead and behind. A teaching farm can slip into that too, as the one right way to grow food. I want my photos to show the people doing the work, not just the model.",
+      "Pull back: students and apprentices do the planting, weeding and harvest.",
+      [
+        "Esteva: \"development\" sorts people into ahead and behind.",
+        "My photos sell the Farm as a model and leave out the workers.",
+        "So: show the people doing the work, and name them.",
+      ],
     ],
     readings: ["Esteva (1992)"],
     media: [
@@ -60,7 +68,7 @@ export const STOPS = [
     ],
     captions: {
       then: 'Hands in the soil: our students and apprentices learn by doing.',
-      now: 'Transplanting with the tractor crew, September 10. They do the work, so they should be named, and they should see the photo before the Center posts it.',
+      now: 'Transplanting with the tractor crew, September 10. Name them. Show them the photo before the Center posts it.',
     },
     view: { at: "farm", dist: 950, pitch: 33, heading: -28 },
     frame: 260,
@@ -73,8 +81,11 @@ export const STOPS = [
     eyebrow: "Stop 3 · Dry farm",
     title: "Growing on what's already in the ground",
     body: [
-      "Dry-farmed tomatoes get almost no irrigation once they're established. Their roots go down after the water the soil held from winter.",
-      "Sachs (1992) warns that \"environment\" can become one more resource to manage. This plot reads more like a relationship you have to listen to.",
+      "Dry-farmed tomatoes get almost no irrigation. The roots chase the water winter left in the soil.",
+      [
+        "Sachs: \"environment\" turns into a resource to manage.",
+        "This plot works the other way, inside the land's limits.",
+      ],
     ],
     readings: ["Sachs (1992)"],
     note: "Pin placed on the Farm; exact plot to confirm.",
@@ -84,7 +95,7 @@ export const STOPS = [
     ],
     captions: {
       then: 'Dry-farmed tomatoes: big flavor, almost no water.',
-      now: "Dry-farmed tomatoes, September 2. They live on the water winter left in the soil, so the plot works inside the land's limits instead of around them.",
+      now: "Dry-farmed tomatoes, September 2. They live on winter's water, inside the land's limits.",
     },
     view: { at: "farm", dist: 1350, pitch: 30, heading: 150 },
     frame: 420,
@@ -97,8 +108,12 @@ export const STOPS = [
     eyebrow: "Stop 4 · Alan Chadwick Garden",
     title: "Where the story usually starts",
     body: [
-      "Up the hill is the Alan Chadwick Garden, started in 1967. The official story of organic farming at UCSC starts here.",
-      "But 1967 isn't the beginning. Before the university, this hillside was the Cowell lime ranch, and long before that it was Awaswas land. The garden is one layer, not the bottom one.",
+      "The official story: organic farming at UCSC starts here, in 1967.",
+      [
+        "Before that, this hillside was the Cowell lime ranch.",
+        "Before that, it was Awaswas land.",
+        "The garden is one layer, not the first one.",
+      ],
     ],
     media: [
       { type: "photo", src: "media/chadwick_light.jpg", thumb: "media/chadwick_light_t.jpg", caption: "Light through the redwoods in the Chadwick Garden, February 4, 2026", w: 1333, h: 2000 },
@@ -106,7 +121,7 @@ export const STOPS = [
     ],
     captions: {
       then: 'The Alan Chadwick Garden, where organic farming at UCSC began in 1967.',
-      now: 'The Chadwick Garden, February 4. It began in 1967, on land that was a lime ranch before that and Awaswas land before the ranch.',
+      now: 'The Chadwick Garden, February 4. Started in 1967, on a lime ranch, on Awaswas land.',
     },
     view: { at: "chadwick", dist: 1050, pitch: 31, heading: 196 },
     frame: 760,
@@ -119,8 +134,12 @@ export const STOPS = [
     eyebrow: "Stop 5 · The route",
     title: "The food walks uphill",
     body: [
-      "Produce from the Farm goes up campus to the Produce Pop-Up outside the Science & Engineering Library. By path it's {route_km} km and about {route_climb} m of climb.",
-      "Turn on Campus and you can see what grew up around the Farm. Sachs (1992) made me notice how \"sustainable\" can become a reason to keep building. The Farm is the green part of a university that keeps growing.",
+      "Farm produce goes uphill to the Pop-Up at the Science & Engineering Library: {route_km} km, about {route_climb} m of climb.",
+      [
+        "Turn on Campus to see what grew up around the Farm.",
+        "Sachs: \"sustainable\" can become a reason to keep building.",
+        "The Farm is the green corner of a campus that keeps growing.",
+      ],
     ],
     readings: ["Sachs (1992)"],
     route: "farm_selib",
@@ -135,9 +154,13 @@ export const STOPS = [
     eyebrow: "Stop 6 · Produce Pop-Up",
     title: "Who the Farm feeds",
     body: [
-      "The Pop-Up sets up outside the Science & Engineering Library. The sign says \"Affordable organic produce from the UCSC Student Farm.\"",
-      "Cheap kale helps. It doesn't change why so many students here can't afford food. The line at the table is part of the Farm's picture too.",
-      "Toney (2021) writes, \"We live in food deserts with limited healthy food options\" (p. 80). A campus with a farm on it can still be one for students who can't pay.",
+      "The Pop-Up sells cheap Farm produce to students.",
+      [
+        "Cheap kale helps. It doesn't fix why students can't afford food.",
+        "Toney: \"We live in food deserts with limited healthy food options\" (p. 80).",
+        "A campus with a farm on it can still be one.",
+        "The line is part of the Farm's picture too.",
+      ],
     ],
     readings: ["Toney (2021)"],
     media: [
@@ -145,7 +168,7 @@ export const STOPS = [
     ],
     captions: {
       then: 'Fresh, affordable organic produce from the Farm, right on campus!',
-      now: "The Pop-Up outside the Science & Engineering Library. The line shows how many students here can't afford food at store prices. I keep shoppers' faces out of the frame.",
+      now: "The Pop-Up line shows how many students can't afford store prices. I keep shoppers' faces out of the frame.",
     },
     view: { at: "selib", dist: 620, pitch: 32, heading: 20 },
     frame: 1600,
@@ -158,10 +181,14 @@ export const STOPS = [
     eyebrow: "Stop 7 · Beyond the map",
     title: "What this map can't show",
     body: [
-      "Everything on this map sits on the unceded territory of the Awaswas-speaking Uypi Tribe. The Amah Mutsun Tribal Band is working to bring back traditional care of this land.",
-      "Hazlewood (2023) writes about what is \"beyond the map\": the struggles and relationships official maps leave out. I can't draw that as a line, so I won't. Instead the map lets go of its own outlines.",
-      "Simon J. Ortiz, an Acoma Pueblo poet, writes in \"Continuance\" that \"Nothing is separate from us.\" Those are words from his own people, not the people of this land, so I hold them as another Native voice, not a stand-in for Awaswas or Amah Mutsun voices.",
-      "The Universal Declaration of the Rights of Mother Earth (2010) asks what it would mean for this land and water to have rights of their own. I still think the Farm does real good. Now I also ask whose land it is, who does the work, and who is left out of the picture.",
+      "All of this is unceded land of the Awaswas-speaking Uypi Tribe. The Amah Mutsun Tribal Band is restoring care of it.",
+      [
+        "Hazlewood: what's \"beyond the map\" is what official maps leave out.",
+        "I can't draw that as a line, so the outlines drop away.",
+        "Ortiz (Acoma Pueblo): \"Nothing is separate from us.\" A Native voice, not a stand-in for this land's people.",
+        "Rights of Mother Earth: what if this land and water had rights of their own?",
+      ],
+      "The Farm still does real good. I just ask more now: whose land, whose work, who's missing?",
     ],
     readings: ["Hazlewood (2023)", "Ortiz, \"Continuance\"", "Rights of Mother Earth (2010)"],
     view: { at: [0, -600], dist: 5600, pitch: 30, heading: 172 },
@@ -175,9 +202,14 @@ export const STOPS = [
     eyebrow: "Stop 8 · Back in the rows",
     title: "What I owe the people in my photos",
     body: [
-      "The walk ends where it started, in the rows. I can't take the same photo now.",
-      "Toney (2021) writes about people who end up as \"the faces in the photos\" when someone needs to look inclusive (p. 81). Smiles (2023) says communities should be \"the ones who are doing the telling\" (p. 259). Atleo (2011) asks if we can build \"protocols\" so all life can do well (p. 8).",
-      "So these are my protocols. I ask before I photograph someone up close. I name the people doing the work. I send them the photos before the Center posts them. I keep Pop-Up shoppers out of the frame unless they say yes.",
+      "Back in the rows. I can't take the same photo now. My new rules:",
+      [
+        "Ask before close-ups.",
+        "Name the people doing the work.",
+        "Send them the photos before the Center posts them.",
+        "Keep Pop-Up shoppers out unless they say yes.",
+      ],
+      "Why: Toney warns about \"the faces in the photos\" (p. 81). Smiles wants communities \"doing the telling\" (p. 259). Atleo asks for \"protocols\" (p. 8).",
     ],
     readings: ["Toney (2021)", "Smiles (2023)", "Atleo (2011)"],
     media: [
