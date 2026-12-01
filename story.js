@@ -10,7 +10,7 @@ export const STOPS = [
   {
     id: "intro",
     notes: [
-      "This is our campus. I'm following the food from where it's grown to where students eat it, and looking at who does the work along the way.",
+      "Following the food from where it's grown to where students eat it, and who does the work along the way.",
     ],
     mapNote: "Whole campus: the Farm at the bottom, the Pop-Up, Chadwick Garden and Cowell up the hill",
     eyebrow: "The work behind the food",
@@ -32,8 +32,7 @@ export const STOPS = [
   {
     id: "rows",
     notes: [
-      "This is the UCSC Farm. Students and apprentices do the planting and the weeding.",
-      "It's a classroom as much as it's a farm.",
+      "Students and apprentices do the planting and the weeding.",
     ],
     mapNote: "Gold frame = the Farm, where the food starts",
     place: "UCSC Farm",
@@ -57,7 +56,6 @@ export const STOPS = [
   {
     id: "work",
     notes: [
-      "Harvest here is all done by hand.",
       "Most farm photos show the crop. I wanted the people back in the frame.",
     ],
     mapNote: "The frame widens: the people doing the harvest",
@@ -85,9 +83,7 @@ export const STOPS = [
   },
   {
     id: "water",
-    notes: [
-      "These tomatoes are dry farmed. They live on the water the soil held onto from winter.",
-    ],
+    notes: [],
     mapNote: "Dry-farm plot on the Farm (exact spot approximate)",
     place: "UCSC Farm · dry farm plot",
     eyebrow: "Stop 3 · Dry farm",
@@ -138,8 +134,7 @@ export const STOPS = [
   {
     id: "route",
     notes: [
-      "The gold line is the trip the food takes up the hill to the Pop-Up.",
-      "The pink lines go to the Cowell Coffee Shop.",
+      "Gold goes from the Farm to the Pop-Up. Pink goes to the Cowell Coffee Shop.",
     ],
     mapNote: "Gold line = Farm to the Pop-Up · pink lines = to the Cowell Coffee Shop",
     place: "Farm → Science & Engineering Library",
@@ -218,8 +213,7 @@ export const STOPS = [
   {
     id: "beyond",
     notes: [
-      "Here the map drops its outlines. All of this is unceded Awaswas land, and the Amah Mutsun are working to care for it again.",
-      "A map can't really draw that.",
+      "All of this is unceded Awaswas land, and the Amah Mutsun are working to care for it again.",
     ],
     mapNote: "No frame, no outlines: one continuous land",
     place: "The whole map",
