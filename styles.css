@@ -286,3 +286,10 @@ button, a, .stage { touch-action: manipulation; }
 .clock { margin: 0 0 0 auto; padding: 6px 10px; border-radius: 8px; font: 600 13px/1 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink-2); background: rgba(20, 17, 13, 0.72); border: 1px solid var(--line); }
 .clock[data-warn="wrap"] { color: var(--gold); }
 .clock[data-warn="stop"] { color: #ff8a70; border-color: rgba(255, 138, 112, 0.5); }
+/* ?present: photo-first. Short notes, big photos; Ian does the talking */
+.present { --panel-w: clamp(480px, 40vw, 720px); }
+.present .body.notes { display: grid; gap: 10px; }
+.present .body.notes p { font-size: 21px; line-height: 1.45; color: var(--ink); }
+.present .stop .eyebrow { font-size: 12px; }
+.present .stop-note { display: none; }
+.present .m-item img { width: 100%; height: 100%; object-fit: cover; }

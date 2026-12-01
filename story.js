@@ -1,5 +1,5 @@
 // Widening the Frame: the story for each stop.
-// EDIT FREELY: the text for every stop. In body, a string is a sentence; a list ["...", "..."] is bullet points.
+// EDIT FREELY: the text for every stop. notes = the short lines shown in ?present mode (you do the talking). In body, a string is a sentence; a list ["...", "..."] is bullet points.
 // Places: farm, chadwick, selib (the Produce Pop-Up, outside the Science & Engineering Library). Coordinates are metres
 // from the centre of the map (x east, y north).
 // view: { at: site key or [x, y], dist: metres from target, pitch: degrees above horizontal, heading: degrees (0 = looking north) }
@@ -9,6 +9,9 @@
 export const STOPS = [
   {
     id: "intro",
+    notes: [
+      "This is our campus. I'm following the food from where it's grown to where students eat it, and looking at who does the work along the way.",
+    ],
     mapNote: "Whole campus: the Farm at the bottom, the Pop-Up, Chadwick Garden and Cowell up the hill",
     eyebrow: "The work behind the food",
     title: "Widening the Frame",
@@ -28,6 +31,10 @@ export const STOPS = [
   },
   {
     id: "rows",
+    notes: [
+      "This is the UCSC Farm. Students and apprentices do the planting and the weeding.",
+      "It's a classroom as much as it's a farm.",
+    ],
     mapNote: "Gold frame = the Farm, where the food starts",
     place: "UCSC Farm",
     eyebrow: "Stop 1 · UCSC Farm",
@@ -49,6 +56,10 @@ export const STOPS = [
   },
   {
     id: "work",
+    notes: [
+      "Harvest here is all done by hand.",
+      "Most farm photos show the crop. I wanted the people back in the frame.",
+    ],
     mapNote: "The frame widens: the people doing the harvest",
     place: "UCSC Farm",
     eyebrow: "Stop 2 · UCSC Farm",
@@ -74,6 +85,9 @@ export const STOPS = [
   },
   {
     id: "water",
+    notes: [
+      "These tomatoes are dry farmed. They live on the water the soil held onto from winter.",
+    ],
     mapNote: "Dry-farm plot on the Farm (exact spot approximate)",
     place: "UCSC Farm · dry farm plot",
     eyebrow: "Stop 3 · Dry farm",
@@ -97,6 +111,10 @@ export const STOPS = [
   },
   {
     id: "chadwick",
+    notes: [
+      "The official story says organic farming here started in 1967.",
+      "Before that this hill was a lime ranch, and before that it was Awaswas land.",
+    ],
     mapNote: "Alan Chadwick Garden, started 1967, up the hill from the Farm",
     place: "Alan Chadwick Garden",
     eyebrow: "Stop 4 · Alan Chadwick Garden",
@@ -119,6 +137,10 @@ export const STOPS = [
   },
   {
     id: "route",
+    notes: [
+      "The gold line is the trip the food takes up the hill to the Pop-Up.",
+      "The pink lines go to the Cowell Coffee Shop.",
+    ],
     mapNote: "Gold line = Farm to the Pop-Up · pink lines = to the Cowell Coffee Shop",
     place: "Farm → Science & Engineering Library",
     eyebrow: "Stop 5 · The route",
@@ -139,6 +161,10 @@ export const STOPS = [
   },
   {
     id: "popup",
+    notes: [
+      "Students run the Pop-Up and give out produce cheap or free.",
+      "Almost half of UC undergrads were food insecure in 2024, so this matters.",
+    ],
     mapNote: "The Produce Pop-Up, outside the Science & Engineering Library",
     place: "Produce Pop-Up",
     eyebrow: "Stop 6 · Produce Pop-Up",
@@ -163,6 +189,10 @@ export const STOPS = [
   },
   {
     id: "cowell",
+    notes: [
+      "The Cowell Coffee Shop is a free cafe run by students.",
+      "They cook meals with produce from the Farm.",
+    ],
     mapNote: "The Cowell Coffee Shop, Cowell College",
     place: "Cowell Coffee Shop",
     eyebrow: "Stop 7 · Cowell Coffee Shop",
@@ -187,6 +217,10 @@ export const STOPS = [
   },
   {
     id: "beyond",
+    notes: [
+      "Here the map drops its outlines. All of this is unceded Awaswas land, and the Amah Mutsun are working to care for it again.",
+      "A map can't really draw that.",
+    ],
     mapNote: "No frame, no outlines: one continuous land",
     place: "The whole map",
     eyebrow: "Stop 8 · Beyond the map",
@@ -208,6 +242,10 @@ export const STOPS = [
   },
   {
     id: "promise",
+    notes: [
+      "Every meal on this map starts with this work.",
+      "If I'm going to show it, I should name the people doing it and ask before I take their picture.",
+    ],
     mapNote: "Back to the first frame: the people doing the work",
     place: "Back in the rows",
     eyebrow: "Stop 9 · Back in the rows",

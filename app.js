@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=16";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=17t";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -4008,7 +4008,7 @@ function mediaHTML(media) {
     if (m.type === "video")
       return `<figure class="m-item" data-k="${k}"><video src="${m.src}" poster="${m.poster}" muted loop playsinline preload="metadata" width="${m.w}" height="${m.h}" aria-label="${esc(m.caption)}"></video></figure>`;
     // the story column shows photos about 400 px wide: load the 640 px copy there, the full one only where it's needed
-    const set = m.thumb ? ` srcset="${m.thumb} ${m.tw || 960}w, ${m.src} ${m.w}w" sizes="(max-width: 899px) 92vw, 400px"` : "";
+    const set = m.thumb ? ` srcset="${m.thumb} ${m.tw || 960}w, ${m.src} ${m.w}w" sizes="(max-width: 899px) 92vw, ${PRESENT ? "720px" : "400px"}"` : "";
     return `<figure class="m-item" data-k="${k}"><img src="${m.thumb || m.src}" data-full="${m.src}"${set} width="${m.w}" height="${m.h}" alt="${esc(m.caption)}" loading="lazy" decoding="async"></figure>`;
   }).join("");
   const hasVideo = media.some((m) => m.type === "video");
@@ -4124,6 +4124,7 @@ function setLens(k, mode, byUser) {
   if (byUser) LENS.touched = true;
   if (k === state.i && s.frame) goals.focus.z = mode === "then" ? s.frame * 0.45 : s.frame;
 }
+const PRESENT = new URLSearchParams(location.search).has("present");
 const sections = [], carousels = [];
 STOPS.forEach((s, k) => {
   const sec = document.createElement("section");
@@ -4136,10 +4137,11 @@ STOPS.forEach((s, k) => {
   if (s.captions) html += lensHTML(s.captions);
   if (s.placeholder) html += `<div class="placeholder"><div>${esc(s.placeholder)}<small>Coming in the final version</small></div></div>`;
   // a string is a line of text; a list is bullet points
-  html += `<div class="body">${s.body.map((p) => (Array.isArray(p) ? `<ul class="pts">${p.map((q) => `<li>${esc(fill(q))}</li>`).join("")}</ul>` : `<p>${esc(fill(p))}</p>`)).join("")}</div>`;
+  if (PRESENT && s.notes) html += `<div class="body notes">${s.notes.map((q) => `<p>${esc(fill(q))}</p>`).join("")}</div>`;
+  else html += `<div class="body">${s.body.map((p) => (Array.isArray(p) ? `<ul class="pts">${p.map((q) => `<li>${esc(fill(q))}</li>`).join("")}</ul>` : `<p>${esc(fill(p))}</p>`)).join("")}</div>`;
   if (s.readings) html += `<ul class="readings">${s.readings.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   if (s.note) html += `<p class="stop-note">${esc(s.note)}</p>`;
-  if (s.intro) {
+  if (s.intro && !PRESENT) {
     html += `<div class="cta-row"><button class="begin" type="button" data-a="play">Play the walk <svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></svg></button>
         <span class="or">or scroll to walk at your own pace</span></div>
       <ul class="key" aria-label="How to read the map">
@@ -4182,7 +4184,6 @@ const PLAY = { on: false, t0: 0 };
 const LENS_FLIP_MS = 5200;
 // ?present: for the EcoGroup presentation (3½ min each, hard stop at 4). Bigger type, arrow keys or a clicker step
 // through stops like slides, Play is paced to finish in PRESENT_MS, and a small clock keeps time.
-const PRESENT = new URLSearchParams(location.search).has("present");
 const PRESENT_MS = 200000;
 if (PRESENT) document.body.classList.add("present");
 function baseDwell(k) {
