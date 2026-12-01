@@ -4018,6 +4018,7 @@ function mediaHTML(media) {
       <div class="m-ctrl">
         ${many ? `<button type="button" data-a="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><span class="count">1 / ${media.length}</span><button type="button" data-a="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>` : ""}
         ${hasVideo ? `<button type="button" data-a="sound" aria-pressed="false">Sound</button>` : ""}
+        <button type="button" data-a="expand" aria-label="Open full size"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg><span>Expand</span></button>
       </div></div></div>`;
 }
 
@@ -4030,7 +4031,7 @@ function wireMedia(root, media, stopIndex) {
   let active = 0, sound = false, on = false, touched = false, since = performance.now();
   const sizeItems = () => {
     const tw = track.clientWidth;
-    const maxH = Math.min(innerHeight * (innerWidth < 900 ? 0.4 : 0.5), 480);
+    const maxH = Math.min(innerHeight * (innerWidth < 900 ? 0.45 : 0.62), 680);
     items.forEach((it, j) => (it.style.height = Math.round(Math.min(maxH, (tw * media[j].h) / media[j].w)) + "px"));
     track.style.height = items[active].style.height;
   };
@@ -4060,6 +4061,7 @@ function wireMedia(root, media, stopIndex) {
     touched = true;
     if (b.dataset.a === "prev") scrollTo((active - 1 + items.length) % items.length);
     if (b.dataset.a === "next") scrollTo((active + 1) % items.length);
+    if (b.dataset.a === "expand") { openMedia(media[active]); return; }
     if (b.dataset.a === "sound") {
       sound = !sound;
       b.setAttribute("aria-pressed", String(sound));
@@ -4069,8 +4071,8 @@ function wireMedia(root, media, stopIndex) {
   });
   track.addEventListener("pointerdown", () => (touched = true));
   track.addEventListener("click", (e) => {
-    const img = e.target.closest(".m-item")?.querySelector("img");
-    if (img) openPhoto(img.dataset.full || img.src, img.alt);
+    const it = e.target.closest(".m-item");
+    if (it) openMedia(media[+it.dataset.k]);
   });
   setActive(0);
   return {
@@ -4089,14 +4091,30 @@ let overlayOpener = null;
 function closeOverlay(id) {
   if ($(id).hidden) return;
   $(id).hidden = true;
+  if (id === "#lightbox") {
+    const v = $("#lbVid");
+    v.pause(); v.removeAttribute("src"); v.load();
+    carousels[state.i]?.setOn(true);
+  }
   if (overlayOpener && document.contains(overlayOpener)) overlayOpener.focus();
   overlayOpener = null;
 }
-function openPhoto(src, alt) {
+function openPhoto(src, alt) { openMedia({ type: "photo", src, caption: alt }); }
+// full-size view of one photo or reel: the whole frame, as big as the screen allows; reels play with sound and controls
+function openMedia(m) {
   overlayOpener = document.activeElement;
-  $("#lbImg").src = src;
-  $("#lbImg").alt = alt;
-  $("#lbCaption").textContent = alt;
+  const img = $("#lbImg"), vid = $("#lbVid");
+  document.querySelectorAll(".track video").forEach((v) => v.pause());
+  if (m.type === "video") {
+    img.hidden = true; img.removeAttribute("src");
+    vid.hidden = false; vid.poster = m.poster || ""; vid.src = m.src; vid.muted = false;
+    vid.setAttribute("aria-label", m.caption);
+    vid.play().catch(() => {});
+  } else {
+    vid.hidden = true; vid.pause();
+    img.hidden = false; img.src = m.src; img.alt = m.caption;
+  }
+  $("#lbCaption").textContent = m.caption;
   $("#lightbox").hidden = false;
   $("#lbClose").focus();
 }
@@ -4497,7 +4515,7 @@ $("#aboutBtn").addEventListener("click", () => {
 $("#aboutClose").addEventListener("click", () => closeOverlay("#about"));
 $("#about").addEventListener("click", (e) => { if (e.target.id === "about") closeOverlay("#about"); });
 $("#lbClose").addEventListener("click", () => closeOverlay("#lightbox"));
-$("#lightbox").addEventListener("click", (e) => { if (e.target.closest(".lb-img") && e.target.tagName !== "IMG") closeOverlay("#lightbox"); });
+$("#lightbox").addEventListener("click", (e) => { if (e.target.closest(".lb-img") && e.target.tagName !== "IMG" && e.target.tagName !== "VIDEO") closeOverlay("#lightbox"); });
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") { closeOverlay("#lightbox"); closeOverlay("#about"); return; }
   if (!$("#lightbox").hidden || !$("#about").hidden) return;

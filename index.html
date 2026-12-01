@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=21t">
+<link rel="stylesheet" href="styles.css?v=25t">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -76,9 +76,9 @@
   </main>
 </div>
 
-<div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Photo">
+<div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Photo or video, full size">
   <div class="lb-bar"><span id="lbCaption"></span><button class="lb-close" id="lbClose" type="button">Close</button></div>
-  <div class="lb-img"><img id="lbImg" alt=""></div>
+  <div class="lb-img"><img id="lbImg" alt=""><video id="lbVid" controls playsinline hidden></video></div>
 </div>
 
 <div class="modal" id="about" hidden role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
@@ -88,6 +88,6 @@
   </div>
 </div>
 
-<script type="module" src="app.js?v=151t"></script>
+<script type="module" src="app.js?v=152t"></script>
 </body>
 </html>
