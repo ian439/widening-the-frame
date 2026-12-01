@@ -221,25 +221,16 @@ export const STOPS = [
   {
     id: "promise",
     notes: [
-      "Every meal on this map starts with this work.",
-      "If I'm going to show it, I should name the people doing it and ask before I take their picture.",
+      "Thank you to the students who grow, harvest, give out and cook the food on this campus.",
     ],
-    mapNote: "Back to the first frame: the people doing the work",
+    mapNote: "Back at the UCSC Farm",
     place: "Back in the rows",
     eyebrow: "Stop 9 · Back in the rows",
-    title: "Credit the people doing the work",
+    title: "Thank you",
     body: [
-      "Every meal on this map starts with this work. Showing it means:",
-      [
-        "Name the people doing it.",
-        "Show the whole job, not just the crop.",
-        "Ask before close-ups. Keep Pop-Up shoppers out unless they say yes.",
-      ],
-      "Toney writes that Black women often end up as \"the faces in the photos\" when someone needs to look inclusive (p. 81). I don't want my photos to use students that way.",
-      "Smiles says communities should be \"the ones who are doing the telling\" (p. 259), so the students in these photos should have a say in how they are shown.",
-      "Atleo asks whether we can build \"protocols\" so all life can do well (p. 8). For a photographer, the three rules above are those protocols.",
+      "Thank you to the students who grow, harvest, give out and cook the food on this campus.",
+      "This project is about their work.",
     ],
-    readings: ["Toney (2021)", "Smiles (2023)", "Atleo (2011)"],
     media: [
       { type: "photo", src: "media/rows_ian_spade.jpg", thumb: "media/rows_ian_spade_t.jpg", caption: "Students in the carrot beds on harvest morning.", w: 2000, h: 1333 },
     ],
