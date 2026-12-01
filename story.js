@@ -132,9 +132,9 @@ export const STOPS = [
     mapNote: "Gold lines = Farm and Chadwick to the Pop-Up · pink lines = Farm and Chadwick to the Cowell Coffee Shop",
     place: "Farm → Science & Engineering Library",
     eyebrow: "Stop 5 · The route",
-    title: "The food walks uphill",
+    title: "Where the food goes",
     body: [
-      "Produce goes from the Farm to the Pop-Up at the Science & Engineering Library: {route_km} km, about {route_climb} m of climb. The Chadwick Garden sends produce there too, and both send some to the Cowell Coffee Shop's free meals (pink lines).",
+      "Produce goes from the Farm to the Pop-Up at the Science & Engineering Library. The Chadwick Garden sends produce there too, and both send some to the Cowell Coffee Shop's free meals (pink lines).",
       "Sachs says the Brundtland Report made sustainable development \"the conceptual roof for both violating and healing the environment.\"",
       "You can see that here. The Farm heals soil, and the university keeps building around it. Turn on Campus to see how much.",
     ],

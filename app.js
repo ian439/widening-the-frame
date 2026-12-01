@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=31t";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=32t";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -4180,7 +4180,7 @@ STOPS.forEach((s, k) => {
         <li><i class="k-print"></i><span>Glass panels are photos and video of the work, floating over where it happens. Click one to open it.</span></li>
         <li><i class="k-route"></i><span>The gold line is the produce's route to the Pop-Up; the gold lines are the produce's routes from the Farm and the Chadwick Garden to the Pop-Up; the pink lines go from both to the Cowell Coffee Shop.</span></li>
       </ul>
-      <dl class="intro-meta"><div><dt>Places</dt><dd>${Object.keys(SITES).length}</dd></div><div><dt>Stops</dt><dd>${STOPS.length - 1}</dd></div><div><dt>Route</dt><dd>${TOKENS.route_km} km</dd></div></dl>`;
+      <dl class="intro-meta"><div><dt>Places</dt><dd>${Object.keys(SITES).length}</dd></div><div><dt>Stops</dt><dd>${STOPS.length - 1}</dd></div></dl>`;
   }
   sec.innerHTML = html;
   stopsEl.append(sec);
