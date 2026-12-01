@@ -4038,7 +4038,7 @@ function wireMedia(root, media, stopIndex) {
   let active = 0, sound = false, on = false, touched = false, since = performance.now();
   const sizeItems = () => {
     const tw = track.clientWidth;
-    const maxH = PRESENT && innerWidth >= 900 ? Math.min(innerHeight * 0.36, 360) : Math.min(innerHeight * (innerWidth < 900 ? 0.45 : 0.62), 680);
+    const maxH = CARD_MODE() ? Math.min(innerHeight * 0.36, 360) : Math.min(innerHeight * (innerWidth < 900 ? 0.45 : 0.62), 680);
     items.forEach((it, j) => (it.style.height = Math.round(Math.min(maxH, (tw * media[j].h) / media[j].w)) + "px"));
     track.style.height = items[active].style.height;
   };
@@ -4150,6 +4150,11 @@ function setLens(k, mode, byUser) {
   if (k === state.i && s.frame) goals.focus.z = mode === "then" ? s.frame * 0.45 : s.frame;
 }
 const PRESENT = new URLSearchParams(location.search).has("present");
+// wide screens: full-screen map with the story as a floating card (styles: .cardui)
+const CARD_MODE = () => innerWidth >= 900;
+const syncCardUI = () => document.body.classList.toggle("cardui", CARD_MODE());
+syncCardUI();
+addEventListener("resize", syncCardUI);
 const sections = [], carousels = [];
 STOPS.forEach((s, k) => {
   const sec = document.createElement("section");
@@ -4168,7 +4173,7 @@ STOPS.forEach((s, k) => {
   if (s.note) html += `<p class="stop-note">${esc(s.note)}</p>`;
   if (s.intro && !PRESENT) {
     html += `<div class="cta-row"><button class="begin" type="button" data-a="play">Play the walk <svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></svg></button>
-        <span class="or">or scroll to walk at your own pace</span></div>
+        <span class="or">or press Next to go at your own pace</span></div>
       <ul class="key" aria-label="How to read the map">
         <li><i class="k-frame"></i><span>The gold frame widens at every stop.</span></li>
         <li><i class="k-beam"></i><span>Pillars of light mark the stops. The ring on the ground tightens as you arrive.</span></li>
@@ -4473,7 +4478,7 @@ function go(k) {
   state.layers = { frame: false, campus: false, route: false, beyond: false, ...s.layers };
   syncLayers();
   sections.forEach((sec, j) => sec.classList.toggle("is-active", j === k));
-  if (PRESENT && innerWidth >= 900) scroller.scrollTop = 0;
+  if (CARD_MODE()) scroller.scrollTop = 0;
   carousels.forEach((c, j) => c && c.setOn(j === k));
   buildPrints(k).then(() => carousels[k] && carousels[k].setOn(true));
   updateNow(s, k);
@@ -4555,9 +4560,8 @@ let frameNo = 0, shadowHalf = 0;
 const fogBase = FOG.clone(), fogWarm = new THREE.Color(0xc9b49a);
 function approach(key, goal, dt, rate = 3) { cur[key] += (goal - cur[key]) * (1 - Math.exp(-dt * rate)); return cur[key]; }
 
-// ?present on a wide screen: the map fills the screen and the story floats as a card on the left, so the view is
-// shifted right by half the card: each stop and its photo panels sit in the open part of the map, not under the card
-const CARD_MODE = () => PRESENT && innerWidth >= 900;
+// wide screens: the map fills the screen and the story floats as a card on the left, so the view is shifted right by
+// half the card: each stop and its photo panels sit in the open part of the map, not under the card
 function resize() {
   const w = stage.clientWidth, h = stage.clientHeight;
   VIEW_H = h;
@@ -4572,7 +4576,7 @@ function resize() {
   for (const { m } of FR.lines) m.resolution.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
 }
 new ResizeObserver(resize).observe(stage);
-if (PRESENT) new ResizeObserver(resize).observe(document.getElementById("story"));
+new ResizeObserver(resize).observe(document.getElementById("story"));
 resize();
 
 let last = performance.now();
