@@ -21,7 +21,6 @@ export const STOPS = [
         "Grown and harvested at the UCSC Farm.",
         "Given out at low or no cost at the Produce Pop-Up.",
         "Cooked and served at the Cowell Coffee Shop.",
-        "Each stop widens the frame to show who does that work.",
       ],
     ],
     view: { at: [-20, -420], dist: 3600, pitch: 24, heading: 172 },
@@ -67,7 +66,6 @@ export const STOPS = [
       [
         "Esteva: \"development\" sorts people into ahead and behind.",
         "Farm photos often show the crop and leave out the people.",
-        "Here the people and the work are the point.",
       ],
     ],
     readings: ["Esteva (1992)"],
@@ -89,7 +87,7 @@ export const STOPS = [
     eyebrow: "Stop 3 · Dry farm",
     title: "Growing on what's already in the ground",
     body: [
-      "Dry-farmed tomatoes get almost no irrigation. The roots reach for water the soil held from winter.",
+      "Dry-farmed tomatoes get almost no irrigation.",
       [
         "Sachs: \"environment\" turns into a resource to manage.",
         "Dry farming works inside the land's limits instead.",
@@ -120,7 +118,6 @@ export const STOPS = [
       [
         "Before that, this hillside was the Cowell lime ranch.",
         "Before that, it was Awaswas land.",
-        "The garden is one layer, not the first one.",
       ],
     ],
     media: [
@@ -134,9 +131,9 @@ export const STOPS = [
   {
     id: "route",
     notes: [
-      "Gold goes from the Farm to the Pop-Up. Pink goes to the Cowell Coffee Shop.",
+      "Gold goes from the Farm to the Pop-Up. Pink goes from the Farm to the Cowell Coffee Shop.",
     ],
-    mapNote: "Gold line = Farm to the Pop-Up · pink lines = to the Cowell Coffee Shop",
+    mapNote: "Gold line = Farm to the Pop-Up · pink line = Farm to the Cowell Coffee Shop",
     place: "Farm → Science & Engineering Library",
     eyebrow: "Stop 5 · The route",
     title: "The food walks uphill",
@@ -195,10 +192,9 @@ export const STOPS = [
     body: [
       "The Cowell Coffee Shop is a free, student-run cafe, open since 2018.",
       [
-        "The Farm supplies produce for its meals ({cowell_km} km). Pop-Up leftovers can come here too ({left_km} km).",
+        "The Farm supplies produce for its meals ({cowell_km} km).",
         "Prep, cooking, serving and dishes are all student work.",
         "The \"What's in season?\" board lists the quarter's produce.",
-        "Grown, sold and cooked, all on one campus.",
       ],
     ],
     media: [
@@ -223,11 +219,9 @@ export const STOPS = [
       "All of this is unceded land of the Awaswas-speaking Uypi Tribe. The Amah Mutsun Tribal Band is restoring care of it.",
       [
         "Hazlewood: what's \"beyond the map\" is what official maps leave out.",
-        "That can't be drawn as a line, so the outlines drop away.",
         "Ortiz (Acoma Pueblo): \"Nothing is separate from us.\" A Native voice, not a stand-in for this land's people.",
         "Rights of Mother Earth: what if this land and water had rights of their own?",
       ],
-      "The work still matters. The questions are whose land, whose work, and who's missing.",
     ],
     readings: ["Hazlewood (2023)", "Ortiz, \"Continuance\"", "Rights of Mother Earth (2010)"],
     view: { at: [0, -600], dist: 5600, pitch: 30, heading: 172 },

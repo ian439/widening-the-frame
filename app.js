@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=18t";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=20t";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -3830,9 +3830,9 @@ for (const [key, p] of Object.entries(S.places)) {
 const routeCase = fatLine(S.routes.farm_selib.p, 0x0d0f10, 10, 1.5, {}, 0);
 const routeBase = fatLine(S.routes.farm_selib.p, 0xf3b46a, 3, 1.7, {}, 0.45);
 const routeDash = fatLine(S.routes.farm_selib.p, 0xfff4dc, 7, 1.9, { dashed: true, dashSize: 5, gapSize: 46 }, 0);
-// the other flows, in the Cowell Coffee Shop's colour: some produce goes straight from the Farm to the shop, and the
-// Pop-Up's leftovers go there too
-const sideRoutes = ["farm_cowell", "selib_cowell"].filter((k) => S.routes[k]).map((k) => [
+// the other flow, in the Cowell Coffee Shop's colour: some produce goes straight from the Farm to the shop
+// (the Pop-Up does not send food there)
+const sideRoutes = ["farm_cowell"].filter((k) => S.routes[k]).map((k) => [
   fatLine(S.routes[k].p, 0x0d0f10, 8, 1.45, {}, 0),
   fatLine(S.routes[k].p, 0xf2b8de, 3, 1.65, {}, 0.45),
   fatLine(S.routes[k].p, 0xfff0fa, 6, 1.85, { dashed: true, dashSize: 5, gapSize: 46 }, 0),
@@ -3842,7 +3842,7 @@ const sideRoutes = ["farm_cowell", "selib_cowell"].filter((k) => S.routes[k]).ma
 const rq = S.routes.farm_selib.p;
 const climb = Math.round((groundAt(...rq.at(-1)) - groundAt(...rq[0])) / EXAG / 10) * 10; // real metres, not the stretched ground
 const km = (k) => (S.routes[k] ? (S.routes[k].m / 1000).toFixed(1) : "?");
-const TOKENS = { route_km: km("farm_selib"), route_climb: String(climb), cowell_km: km("farm_cowell"), left_km: km("selib_cowell") };
+const TOKENS = { route_km: km("farm_selib"), route_climb: String(climb), cowell_km: km("farm_cowell") };
 
 // a small light that walks the route during stop 5
 const crate = new THREE.Mesh(new THREE.SphereGeometry(5, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffd9b0, transparent: true, opacity: 0, depthTest: false }));
@@ -4148,7 +4148,7 @@ STOPS.forEach((s, k) => {
         <li><i class="k-frame"></i><span>The gold frame widens at every stop.</span></li>
         <li><i class="k-beam"></i><span>Pillars of light mark the stops. The ring on the ground tightens as you arrive.</span></li>
         <li><i class="k-print"></i><span>Glass panels are photos and video of the work, floating over where it happens. Click one to open it.</span></li>
-        <li><i class="k-route"></i><span>The gold line is the produce's route to the Pop-Up; the pink lines go to the Cowell Coffee Shop.</span></li>
+        <li><i class="k-route"></i><span>The gold line is the produce's route to the Pop-Up; the pink line goes from the Farm to the Cowell Coffee Shop.</span></li>
       </ul>
       <dl class="intro-meta"><div><dt>Places</dt><dd>${Object.keys(SITES).length}</dd></div><div><dt>Stops</dt><dd>${STOPS.length - 1}</dd></div><div><dt>Route</dt><dd>${TOKENS.route_km} km</dd></div></dl>`;
   }
@@ -4244,7 +4244,7 @@ const miniEl = $("#mini");
   let svg = `<svg viewBox="0 0 ${mw.toFixed(0)} ${mh.toFixed(0)}" role="img" aria-label="Overview of the walk">
     <rect width="100%" height="100%" rx="6" fill="#1f2a1c"/>`;
   for (const [key, p] of Object.entries(S.places)) if (key !== "quarry") svg += `<path d="${ringPath(p.ring)}" fill="${CSSC[key]}" fill-opacity="0.22" stroke="${CSSC[key]}" stroke-width="1"/>`;
-  for (const k of ["farm_cowell", "selib_cowell"]) if (S.routes[k]) svg += `<path d="${linePath(S.routes[k].p)}" fill="none" stroke="#d9a3c7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+  for (const k of ["farm_cowell"]) if (S.routes[k]) svg += `<path d="${linePath(S.routes[k].p)}" fill="none" stroke="#d9a3c7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
   svg += `<path d="${linePath(S.routes.farm_selib.p)}" fill="none" stroke="#f08a3c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
   for (const [key, [x, y]] of Object.entries(S.sites)) {
     if (!(key in siteStop)) continue;
