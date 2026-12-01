@@ -93,7 +93,7 @@ export const STOPS = [
     note: "Pin placed on the Farm; exact plot to confirm.",
     media: [
       { type: "photo", src: "media/dryfarm_staked.jpg", thumb: "media/dryfarm_staked_t.jpg", caption: "Dry-farmed tomatoes, staked in rows.", w: 2000, h: 1333 },
-      { type: "video", src: "media/dryfarm_tomato.mp4", poster: "media/dryfarm_tomato_poster.jpg", caption: "Checking dry-farmed tomatoes on the vine.", w: 1080, h: 1920 },
+      { type: "video", src: "media/dryfarm_close.mp4", poster: "media/dryfarm_close_poster.jpg", caption: "Checking dry-farmed tomatoes on the vine.", w: 1080, h: 1920 },
     ],
     view: { at: "farm", dist: 1350, pitch: 30, heading: 150 },
     frame: 420,
