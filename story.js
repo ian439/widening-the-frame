@@ -127,14 +127,14 @@ export const STOPS = [
   {
     id: "route",
     notes: [
-      "Gold goes from the Farm to the Pop-Up. Pink goes from the Farm to the Cowell Coffee Shop.",
+      "The Farm and the Chadwick Garden both feed the Pop-Up (gold) and the Cowell Coffee Shop (pink).",
     ],
-    mapNote: "Gold line = Farm to the Pop-Up · pink line = Farm to the Cowell Coffee Shop",
+    mapNote: "Gold lines = Farm and Chadwick to the Pop-Up · pink lines = Farm and Chadwick to the Cowell Coffee Shop",
     place: "Farm → Science & Engineering Library",
     eyebrow: "Stop 5 · The route",
     title: "The food walks uphill",
     body: [
-      "Produce goes from the Farm to the Pop-Up at the Science & Engineering Library: {route_km} km, about {route_climb} m of climb. Some goes to the Cowell Coffee Shop's free meals (pink line).",
+      "Produce goes from the Farm to the Pop-Up at the Science & Engineering Library: {route_km} km, about {route_climb} m of climb. The Chadwick Garden sends produce there too, and both send some to the Cowell Coffee Shop's free meals (pink lines).",
       "Sachs says the Brundtland Report made sustainable development \"the conceptual roof for both violating and healing the environment.\"",
       "You can see that here. The Farm heals soil, and the university keeps building around it. Turn on Campus to see how much.",
     ],
@@ -183,7 +183,7 @@ export const STOPS = [
     body: [
       "The Cowell Coffee Shop is a free, student-run cafe, open since 2018.",
       [
-        "The Farm supplies produce for its meals ({cowell_km} km).",
+        "The Farm and the Chadwick Garden supply produce for its meals.",
         "Prep, cooking, serving and dishes are all student work.",
         "The \"What's in season?\" board lists the quarter's produce.",
       ],
