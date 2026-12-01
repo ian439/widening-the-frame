@@ -192,6 +192,7 @@ export const STOPS = [
       { type: "photo", src: "media/cowell_cook.jpg", thumb: "media/cowell_cook_t.jpg", caption: "Cooking on the stove in the shop's kitchen. Photo: Kate Heppell", w: 2000, h: 1333 },
       { type: "photo", src: "media/cowell_serve.jpg", thumb: "media/cowell_serve_t.jpg", caption: "Serving food across the counter. Photo: Kate Heppell", w: 2000, h: 1333 },
       { type: "photo", src: "media/cowell_board.jpg", thumb: "media/cowell_board_t.jpg", caption: "The \"What's in season?\" board: spring quarter produce. Photo: Kate Heppell", w: 2000, h: 1333 },
+      { type: "video", src: "media/givingday_cowell.mp4", poster: "media/givingday_cowell_poster.jpg", caption: "The Cowell Coffee Shop, from the Center's Giving Day reel.", w: 1080, h: 1920 },
     ],
     view: { at: "cowell", dist: 900, pitch: 36, heading: 200 },
     frame: 1700,
