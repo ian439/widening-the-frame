@@ -31,7 +31,7 @@ export const STOPS = [
   {
     id: "rows",
     notes: [
-      "Students and apprentices do the planting and the weeding.",
+      "Students do the planting and the weeding.",
     ],
     mapNote: "Gold frame = the Farm, where the food starts",
     place: "UCSC Farm",
@@ -40,7 +40,7 @@ export const STOPS = [
     body: [
       "The UCSC Farm grows vegetables, fruit and flowers organically.",
       [
-        "Students and apprentices do the planting and weeding.",
+        "Students do the planting and weeding.",
         "It's a working farm and a classroom at the same time.",
       ],
     ],
