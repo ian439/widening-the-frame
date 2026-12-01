@@ -165,11 +165,9 @@ export const STOPS = [
       "Students run the Produce Pop-Up, a twice-weekly farm stand with produce at low or no cost.",
       [
         "They set up, stock, weigh and take payment.",
-        "Toney: \"We live in food deserts with limited healthy food options\" (p. 80).",
         "48% of UC undergrads were food-insecure in 2024.",
       ],
     ],
-    readings: ["Toney (2021)"],
     media: [
       { type: "photo", src: "media/popup_weigh.jpg", thumb: "media/popup_weigh_t.jpg", caption: "Weighing produce and taking payment at the Pop-Up table. Photo: Aidan Mullen", w: 2000, h: 1333 },
       { type: "photo", src: "media/popup_stock.jpg", thumb: "media/popup_stock_t.jpg", caption: "Setting out citrus and beets from the crates. Photo: Aidan Mullen", w: 2000, h: 1333 },

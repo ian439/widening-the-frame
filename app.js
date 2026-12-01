@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=21t";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=22t";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
