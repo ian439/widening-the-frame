@@ -302,3 +302,25 @@ button, a, .stage { touch-action: manipulation; }
 /* reels: size to the box height so the whole vertical frame shows, never cut off */
 .m-item { display: flex; align-items: center; justify-content: center; }
 .m-item video { height: 100%; width: auto; max-width: 100%; max-height: 100%; object-fit: contain; }
+
+/* ?present on a wide screen: the map fills the whole screen; the story is one floating card (bottom left) that
+   shows only the current stop. The map view is shifted right by half the card (app.js), so stops and their photo
+   panels sit in the open part of the map, never under the card. The stop label box goes (the card has it) and the
+   mini-map moves to the top right. */
+@media (min-width: 900px) {
+  .present { --card-w: clamp(380px, 27vw, 470px); }
+  .present .app { display: block; position: relative; }
+  .present .stage { position: absolute; inset: 0; }
+  .present .story { position: absolute; left: var(--gut); bottom: var(--gut); width: var(--card-w); height: auto;
+    max-height: calc(100dvh - 2 * var(--gut)); grid-template-rows: auto minmax(0, 1fr) auto auto; border: 1px solid var(--line-2);
+    border-radius: 14px; overflow: hidden; box-shadow: 0 18px 50px rgba(0, 0, 0, .5); z-index: 5; }
+  .present .story-scroll { overflow-y: auto; }
+  .present .stops { padding-bottom: 0; }
+  .present .stops .stop { display: none; min-height: 0; border-bottom: 0; opacity: 1; padding: 18px 20px 16px; gap: 14px; }
+  .present .stops .stop.is-active { display: grid; }
+  .present .stop h1 { font-size: 34px; }
+  .present .stop h2 { font-size: 28px; }
+  .present .body.notes p { font-size: 18px; }
+  .present .now { display: none; }
+  .present .mini { left: auto; right: var(--gut); top: var(--gut); bottom: auto; }
+}
