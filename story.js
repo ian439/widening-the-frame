@@ -68,10 +68,10 @@ export const STOPS = [
     ],
     readings: ["Esteva (1992)"],
     media: [
-      { type: "photo", src: "media/harvest_carrots_fork.jpg", thumb: "media/harvest_carrots_fork_t.jpg", caption: "Harvesting carrots: one student loosens the bed with a digging fork, the other pulls them by their tops. Photo: Cerise Contreras", w: 2000, h: 1333 },
-      { type: "photo", src: "media/harvest_carrots_pull.jpg", thumb: "media/harvest_carrots_pull_t.jpg", caption: "Pulling carrots, with the first ones laid out on the soil. Photo: Cerise Contreras", w: 2000, h: 1333 },
-      { type: "photo", src: "media/harvest_kale_crate.jpg", thumb: "media/harvest_kale_crate_t.jpg", caption: "Carrying a crate of just-cut kale out of the rows. Photo: Carolyn Lagattuta", w: 2000, h: 1333 },
-      { type: "photo", src: "media/harvest_persimmons.jpg", thumb: "media/harvest_persimmons_t.jpg", caption: "Picking persimmons off the branch by hand. Photo: Cerise Contreras", w: 2000, h: 1333 },
+      { type: "photo", src: "media/harvest_ian_pull.jpg", thumb: "media/harvest_ian_pull_t.jpg", caption: "Pulling carrots by hand, with more students working the rows behind.", w: 2000, h: 1333 },
+      { type: "photo", src: "media/harvest_ian_bunch.jpg", thumb: "media/harvest_ian_bunch_t.jpg", caption: "Carrying a bunch of carrots out of the rows.", w: 2000, h: 1333 },
+      { type: "photo", src: "media/harvest_ian_rows.jpg", thumb: "media/harvest_ian_rows_t.jpg", caption: "Harvesting in the carrot beds.", w: 2000, h: 1333 },
+      { type: "photo", src: "media/harvest_ian_persimmons.jpg", thumb: "media/harvest_ian_persimmons_t.jpg", caption: "Picking persimmons off the branch by hand.", w: 2000, h: 1333 },
     ],
     view: { at: "farm", dist: 950, pitch: 33, heading: -28 },
     frame: 260,
@@ -241,7 +241,7 @@ export const STOPS = [
     ],
     readings: ["Toney (2021)", "Smiles (2023)", "Atleo (2011)"],
     media: [
-      { type: "photo", src: "media/harvest_kale_bunch.jpg", thumb: "media/harvest_kale_bunch_t.jpg", caption: "Holding a bunch of just-cut kale in the brassica rows. Photo: Erin Foley", w: 2000, h: 1333 },
+      { type: "photo", src: "media/rows_ian_spade.jpg", thumb: "media/rows_ian_spade_t.jpg", caption: "Students in the carrot beds on harvest morning.", w: 2000, h: 1333 },
     ],
     view: { at: "farm", dist: 820, pitch: 34, heading: 14 },
     frame: 240,
