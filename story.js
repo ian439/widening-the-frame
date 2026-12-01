@@ -166,7 +166,7 @@ export const STOPS = [
       [
         "They set up, stock, weigh and take payment.",
         "Toney: \"We live in food deserts with limited healthy food options\" (p. 80).",
-        "A campus with a farm on it can still be one. 48% of UC undergrads were food-insecure in 2024.",
+        "48% of UC undergrads were food-insecure in 2024.",
       ],
     ],
     readings: ["Toney (2021)"],
