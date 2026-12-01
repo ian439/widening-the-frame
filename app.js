@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=30t";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=31t";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -4503,8 +4503,8 @@ function go(k) {
   for (const [key, p] of Object.entries(pinEls)) {
     p.el.classList.toggle("on", s.view.at === key || (s.id === "popup" && key === "selib"));
   }
-  if (s.route) runRoute(() => flyTo(viewOf(s.view), 2400));
-  else flyTo(viewOf(s.view), k === 0 ? 3200 : 2600);
+  // the route stop is a still, wide view of all the paths (no fly-along: it was too busy to present over)
+  flyTo(viewOf(s.view), k === 0 ? 3200 : 2600);
 }
 
 // ---------------------------------------------------------------- about

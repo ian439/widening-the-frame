@@ -140,7 +140,7 @@ export const STOPS = [
     ],
     readings: ["Sachs (1992)"],
     route: "farm_selib",
-    view: { at: [-110, -150], dist: 3000, pitch: 38, heading: 200 },
+    view: { at: [-170, -90], dist: 3300, pitch: 56, heading: 0 },
     frame: 1250,
     layers: { frame: true, campus: true, route: true },
   },
