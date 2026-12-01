@@ -63,10 +63,8 @@ export const STOPS = [
     title: "The harvest",
     body: [
       "Harvest here is done by hand.",
-      [
-        "Esteva: \"development\" sorts people into ahead and behind.",
-        "Farm photos often show the crop and leave out the people.",
-      ],
+      "Esteva shows that \"development\" is not a neutral word. When Truman called much of the world \"underdeveloped\" in 1949, being developed started to mean looking like the United States, and everyone else was behind.",
+      "Farm photos do something similar on a small scale. They show the crop and leave out the students who did the work.",
     ],
     readings: ["Esteva (1992)"],
     media: [
@@ -88,10 +86,8 @@ export const STOPS = [
     title: "Growing on what's already in the ground",
     body: [
       "Dry-farmed tomatoes get almost no irrigation.",
-      [
-        "Sachs: \"environment\" turns into a resource to manage.",
-        "Dry farming works inside the land's limits instead.",
-      ],
+      "Sachs argues that once development took over, the environment became one more thing to manage so growth could keep going.",
+      "Dry farming goes the other way. It works with the water the land already has instead of bringing in more.",
     ],
     readings: ["Sachs (1992)"],
     note: "Pin placed on the Farm; exact plot to confirm.",
@@ -138,12 +134,9 @@ export const STOPS = [
     eyebrow: "Stop 5 · The route",
     title: "The food walks uphill",
     body: [
-      "Produce goes from the Farm to the Pop-Up at the Science & Engineering Library: {route_km} km, about {route_climb} m of climb.",
-      [
-        "Some goes to the Cowell Coffee Shop's free meals (pink line).",
-        "Turn on Campus to see what grew up around the Farm.",
-        "Sachs: \"sustainable\" can become a reason to keep building.",
-      ],
+      "Produce goes from the Farm to the Pop-Up at the Science & Engineering Library: {route_km} km, about {route_climb} m of climb. Some goes to the Cowell Coffee Shop's free meals (pink line).",
+      "Sachs says the Brundtland Report made sustainable development \"the conceptual roof for both violating and healing the environment.\"",
+      "You can see that here. The Farm heals soil, and the university keeps building around it. Turn on Campus to see how much.",
     ],
     readings: ["Sachs (1992)"],
     route: "farm_selib",
@@ -215,11 +208,9 @@ export const STOPS = [
     title: "What this map can't show",
     body: [
       "All of this is unceded land of the Awaswas-speaking Uypi Tribe. The Amah Mutsun Tribal Band is restoring care of it.",
-      [
-        "Hazlewood: what's \"beyond the map\" is what official maps leave out.",
-        "Ortiz (Acoma Pueblo): \"Nothing is separate from us.\" A Native voice, not a stand-in for this land's people.",
-        "Rights of Mother Earth: what if this land and water had rights of their own?",
-      ],
+      "Hazlewood makes maps together with communities in Ecuador's Chocó region and asks what official maps leave out. This map has the same gap. It shows roads and buildings, not whose land it is.",
+      "Ortiz, an Acoma Pueblo poet, writes \"Nothing is separate from us.\" He is writing about his own people, not the people of this land, but the point holds here: the land and the people on it can't be split apart.",
+      "The Universal Declaration of the Rights of Mother Earth (2010) says land and water should have rights of their own, not just value as resources.",
     ],
     readings: ["Hazlewood (2023)", "Ortiz, \"Continuance\"", "Rights of Mother Earth (2010)"],
     view: { at: [0, -600], dist: 5600, pitch: 30, heading: 172 },
@@ -243,7 +234,9 @@ export const STOPS = [
         "Show the whole job, not just the crop.",
         "Ask before close-ups. Keep Pop-Up shoppers out unless they say yes.",
       ],
-      "Why: Toney warns about \"the faces in the photos\" (p. 81). Smiles wants communities \"doing the telling\" (p. 259). Atleo asks for \"protocols\" (p. 8).",
+      "Toney writes that Black women often end up as \"the faces in the photos\" when someone needs to look inclusive (p. 81). I don't want my photos to use students that way.",
+      "Smiles says communities should be \"the ones who are doing the telling\" (p. 259), so the students in these photos should have a say in how they are shown.",
+      "Atleo asks whether we can build \"protocols\" so all life can do well (p. 8). For a photographer, the three rules above are those protocols.",
     ],
     readings: ["Toney (2021)", "Smiles (2023)", "Atleo (2011)"],
     media: [
