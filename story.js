@@ -179,7 +179,7 @@ export const STOPS = [
     mapNote: "The Cowell Coffee Shop, Cowell College",
     place: "Cowell Coffee Shop",
     eyebrow: "Stop 7 · Cowell Coffee Shop",
-    title: "Cooking it",
+    title: "Cooking the food",
     body: [
       "The Cowell Coffee Shop is a free, student-run cafe, open since 2018.",
       [
