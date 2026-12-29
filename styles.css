@@ -271,6 +271,7 @@ button, a, .stage { touch-action: manipulation; }
   .about-btn { padding: 15px 12px; }
   .brand { min-height: 44px; }
   .dots button { height: 44px; }
+  .intro-meta a, .modal-body p a { display: inline-block; padding: 13px 0; margin: -13px 0; }
 }
 
 /* ?present: projector-friendly. Bigger type, a wider story column, no extra chrome, the cursor hides when still. */
