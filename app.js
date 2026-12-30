@@ -4351,7 +4351,7 @@ const printTex = (src, isVideo, border = 16) => new Promise((res) => {
       g.fillStyle = "#fff"; g.beginPath(); g.moveTo(c.width / 2 - 14, c.height / 2 - 22); g.lineTo(c.width / 2 + 24, c.height / 2); g.lineTo(c.width / 2 - 14, c.height / 2 + 22); g.fill();
     }
     const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
+    t.colorSpace = THREE.NoColorSpace; // HOLO_FRAG puts its colours on screen as they are; marked sRGB, the photos came out far too dark
     t.anisotropy = MAX_ANISO;
     res({ t, aspect: c.width / c.height });
   };
