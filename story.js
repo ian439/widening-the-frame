@@ -158,7 +158,7 @@ export const STOPS = [
       "Students run the Produce Pop-Up, a twice-weekly farm stand with produce at low or no cost.",
       [
         "They set up, stock, weigh and take payment.",
-        "48% of UC undergrads were food-insecure in 2024.",
+        "48% of UC undergrads were food insecure in 2024.",
       ],
     ],
     media: [
@@ -268,7 +268,9 @@ export const REFERENCES = [
 
 // ---------------------------------------------------------------- how a stop's words become HTML
 // app.js builds the live panel with this, and tools/words.mjs writes the same words into index.html.
-export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// straight quotes typed above come out as proper ones on the page
+export const curl = (s) => String(s).replace(/(^|[\s([—–-])"/g, "$1“").replace(/"/g, "”").replace(/(^|[\s([—–“-])'/g, "$1‘").replace(/'/g, "’");
+export const esc = (s) => curl(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 export function stopHTML(s, k, { present = false, media = "", lens = "", fill = (q) => q } = {}) {
   const head = s.intro ? `<h1>${esc(s.title)}</h1>` : `<h2>${esc(s.title)}</h2>`;
   const eyebrow = s.intro ? s.eyebrow : `Stop ${k} of ${STOPS.length - 1} · ${s.place}`;
@@ -285,7 +287,7 @@ export function stopHTML(s, k, { present = false, media = "", lens = "", fill = 
         <li><i class="k-frame"></i><span>The gold frame widens at every stop.</span></li>
         <li><i class="k-beam"></i><span>Pillars of light mark the stops. The ring on the ground tightens as you arrive.</span></li>
         <li><i class="k-print"></i><span>Glass panels are photos and video of the work, floating over where it happens. Click one to open it.</span></li>
-        <li><i class="k-route"></i><span>The gold lines are the produce's routes from the Farm and the Chadwick Garden to the Pop-Up; the pink lines go from both to the Cowell Coffee Shop.</span></li>
+        <li><i class="k-route"></i><span>The gold lines are the produce’s routes from the Farm and the Chadwick Garden to the Pop-Up; the pink lines go from both to the Cowell Coffee Shop.</span></li>
       </ul>
       <dl class="intro-meta"><div><dt>Places</dt><dd>${Object.keys(SITES).length}</dd></div><div><dt>Stops</dt><dd>${STOPS.length - 1}</dd></div><div><dt>By</dt><dd><a href="https://ianmalone.com/" target="_blank" rel="noopener">Ian Malone</a></dd></div></dl>`;
   }
