@@ -1,5 +1,5 @@
 // Widening the Frame: the story for each stop.
-// EDIT FREELY: the text for every stop. notes = the short lines shown in ?present mode (you do the talking). In body, a string is a sentence; a list ["...", "..."] is bullet points.
+// EDIT FREELY: the text for every stop. Then run: node ../tools/words.mjs (it copies the words into index.html). notes = the short lines shown in ?present mode (you do the talking). In body, a string is a sentence; a list ["...", "..."] is bullet points.
 // Places: farm, chadwick, selib (the Produce Pop-Up, outside the Science & Engineering Library). Coordinates are metres
 // from the centre of the map (x east, y north).
 // view: { at: site key or [x, y], dist: metres from target, pitch: degrees above horizontal, heading: degrees (0 = looking north) }
@@ -265,3 +265,29 @@ export const REFERENCES = [
   "Toney, H. M. (2021). Collards are just as good as kale. In A. E. Johnson & K. K. Wilkinson (Eds.), All we can save: Truth, courage, and solutions for the climate crisis (pp. 75–83). One World.",
   "World People's Conference on Climate Change and the Rights of Mother Earth. (2010). Universal declaration of the rights of Mother Earth.",
 ];
+
+// ---------------------------------------------------------------- how a stop's words become HTML
+// app.js builds the live panel with this, and tools/words.mjs writes the same words into index.html.
+export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+export function stopHTML(s, k, { present = false, media = "", lens = "", fill = (q) => q } = {}) {
+  const head = s.intro ? `<h1>${esc(s.title)}</h1>` : `<h2>${esc(s.title)}</h2>`;
+  const eyebrow = s.intro ? s.eyebrow : `Stop ${k} of ${STOPS.length - 1} · ${s.place}`;
+  let html = `<p class="eyebrow">${esc(eyebrow)}</p>${head}${media}${lens}`;
+  // a string is a line of text; a list is bullet points
+  if (present && s.notes) html += `<div class="body notes">${s.notes.map((q) => `<p>${esc(fill(q))}</p>`).join("")}</div>`;
+  else html += `<div class="body">${s.body.map((p) => (Array.isArray(p) ? `<ul class="pts">${p.map((q) => `<li>${esc(fill(q))}</li>`).join("")}</ul>` : `<p>${esc(fill(p))}</p>`)).join("")}</div>`;
+  if (s.readings) html += `<ul class="readings">${s.readings.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
+  if (s.note) html += `<p class="stop-note">${esc(s.note)}</p>`;
+  if (s.intro && !present) {
+    html += `<div class="cta-row"><button class="begin" type="button" data-a="play">Play the walk <svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></svg></button>
+        <span class="or">or press Next to go at your own pace</span></div>
+      <ul class="key" aria-label="How to read the map">
+        <li><i class="k-frame"></i><span>The gold frame widens at every stop.</span></li>
+        <li><i class="k-beam"></i><span>Pillars of light mark the stops. The ring on the ground tightens as you arrive.</span></li>
+        <li><i class="k-print"></i><span>Glass panels are photos and video of the work, floating over where it happens. Click one to open it.</span></li>
+        <li><i class="k-route"></i><span>The gold lines are the produce's routes from the Farm and the Chadwick Garden to the Pop-Up; the pink lines go from both to the Cowell Coffee Shop.</span></li>
+      </ul>
+      <dl class="intro-meta"><div><dt>Places</dt><dd>${Object.keys(SITES).length}</dd></div><div><dt>Stops</dt><dd>${STOPS.length - 1}</dd></div><div><dt>By</dt><dd><a href="https://ianmalone.com/" target="_blank" rel="noopener">Ian Malone</a></dd></div></dl>`;
+  }
+  return html;
+}

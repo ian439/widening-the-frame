@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=33t";
+import { STOPS, SITES, LAYERS, REFERENCES, esc, stopHTML } from "./story.js?v=34t";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -32,7 +32,7 @@ const REFRESH = { min: 99 };
 // ---------------------------------------------------------------- load heights
 const setLoading = (t) => ($("#loadingText").textContent = t);
 async function heightsFrom(url, cols, rows, scale = 0.1) {
-  const blob = await fetch(url).then((r) => r.blob());
+  const blob = await take(url);
   const bmp = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const c = document.createElement("canvas");
   c.width = cols; c.height = rows;
@@ -60,6 +60,43 @@ const DV = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + BUILD;
 const S = await fetch("data/scene.json?v=" + BUILD, { cache: "no-cache" }).then((r) => r.json());
 const STRUCT_JSON = fetch(DV("data/structures.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null); // fetched once, early
 const E = S.extent, SF = S.surface, C = S.context;
+// Files, asked for up front. Each step below used to ask for its own when it got there, so the connection sat idle while
+// the map was being built. Now they're asked for here, a few at a time and in the order they're used. take() hands a step
+// its file, already here or still on its way, and every file is downloaded once.
+const FILES = new Map(); // address -> its download; null once a step has taken it
+const download = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(r.status + " " + url); return r.blob(); });
+function take(url) { const p = FILES.get(url) || download(url); FILES.set(url, null); return p; }
+const takeJSON = (url) => take(url).then((b) => b.text()).then(JSON.parse);
+async function fileTex(file) { // the same texture TextureLoader makes from an address
+  const u = URL.createObjectURL(file);
+  try { return await new THREE.TextureLoader().loadAsync(u); } finally { URL.revokeObjectURL(u); }
+}
+const takeTex = async (url) => fileTex(await take(url));
+const AHEAD = { list: [], next: 0, busy: 0, done: 0, shown: 0, then: new Map() }; // then: what a file asks for once it has arrived
+AHEAD.all = new Promise((r) => (AHEAD.finish = r)); // everything the map opens on has arrived
+function ahead(urls) {
+  AHEAD.list.push(...urls);
+  while (AHEAD.busy < 6 && AHEAD.next < AHEAD.list.length) {
+    const url = AHEAD.list[AHEAD.next++], over = () => { AHEAD.done++; showLoaded(); };
+    if (FILES.has(url)) { over(); continue; }
+    const p = download(url); FILES.set(url, p); AHEAD.busy++;
+    p.then(AHEAD.then.get(url)).catch(() => {}).then(() => { AHEAD.busy--; over(); ahead([]); }); // a failed one is reported by the step that needs it
+  }
+  if (!AHEAD.busy && AHEAD.done) AHEAD.finish();
+}
+const showLoaded = () => { // the thin line over the buttons
+  if (!document.body.classList.contains("is-loading")) return;
+  AHEAD.shown = Math.max(AHEAD.shown, AHEAD.done / AHEAD.list.length); // the list grows a little on the way: never step back
+  $("#prog").style.transform = `scaleX(${AHEAD.shown.toFixed(3)})`;
+};
+{
+  const n = C.tgrid || 1, ring = C.tiles ? [...Array(n * n)].map((_, k) => C.tiles.replace(".webp", "_2k.webp").replace("{r}", Math.floor(k / n)).replace("{c}", k % n)) : []; // the small ring photos: the full ones come later
+  // the city's roof photos are named inside city.json
+  AHEAD.then.set(DV("data/city.json"), async (b) => ahead(JSON.parse((await b.text()).match(/"lo":\s*(\[[^\]]*\])/)?.[1] || "[]").map((f) => DV("data/" + f))));
+  ahead([SF.file, SF.ground, C.file, C.fine?.file, S.ao || "ao.png", S.tiles.base, S.trees.file, "city_trees.json", "city_trees.bin", S.crops?.file, ...ring, "city/index.json", S.outer.file, S.outer.image, C.shore, C.depth?.file, ...(S.roofAtlas || []), ...(PHONE ? [] : ["city.json", "rides.json"])].filter(Boolean).map((f) => DV("data/" + f)));
+  STRUCT_JSON.then((j) => ahead((j?.deckPages || []).map((f) => DV("data/" + f))));
+  ahead(STOPS.flatMap((s) => (s.media || []).map((m) => (m.type === "video" ? m.poster : m.thumb || m.src)))); // the photos that float over the stops
+}
 setLoading("Reading the land");
 const [surfH, groundH, ctxH, fineH] = await Promise.all([
   heightsFrom(DV("data/" + SF.file), SF.cols, SF.rows),
@@ -105,7 +142,11 @@ const siteXY = (key) => (Array.isArray(key) ? key : S.sites[key]);
 // Log depth costs every fragment early-Z (and Apple's hidden-surface removal); without it the near plane follows the
 // camera's height instead (frame()). ?ld=1 / ?ld=0 picks one.
 const LOGZ = new URLSearchParams(location.search).get("ld") === "1";
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: LOGZ, powerPreference: "high-performance" });
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: LOGZ, powerPreference: "high-performance" }); } catch (e) {
+  document.body.classList.remove("cardui"); document.body.classList.add("no3d"); // the words are already in the page: let them all be read
+  setLoading("This browser can't draw the 3D map. Here is the story in words."); throw e;
+}
 // resolution: set once (1.25x on Retina, see QUALITY), checked in the first seconds of the walk (calibrate), then fixed
 // 1.25x on Retina screens: still sharp with antialiasing, and it keeps the redwood stops at 60 fps (1.5x held
 // them near 45). A 1080p projector is 1x anyway. ?pr=1.5 forces a value (for stills).
@@ -123,7 +164,7 @@ const MAX_ANISO = renderer.capabilities.getMaxAnisotropy();
 canvas.addEventListener("webglcontextrestored", () => {
   let prev = 0; try { prev = +sessionStorage.getItem("glReload") || 0; } catch { /* storage blocked */ }
   if (Date.now() - prev < 60000) { // the GPU keeps dropping us: don't loop
-    $("#loading").classList.remove("done"); setLoading("The graphics reset. Reload the page to continue."); return;
+    $("#loading").classList.remove("done"); document.body.classList.add("is-loading"); setLoading("The graphics reset. Reload the page to continue."); return;
   }
   try { sessionStorage.setItem("glReload", String(Date.now())); } catch { /* storage blocked */ }
   location.reload();
@@ -396,7 +437,7 @@ function landShader(mat, key, isBuilding = 0, grade = isBuilding ? 0 : 1, opts =
 }
 
 U.uSunDir.value.copy(sunDir);
-U.uAO.value = await new THREE.TextureLoader().loadAsync(DV("data/" + (S.ao || "ao.png"))).catch(() => {
+U.uAO.value = await takeTex(DV("data/" + (S.ao || "ao.png"))).catch(() => {
   const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); t.needsUpdate = true; return t;
 });
 
@@ -404,17 +445,15 @@ U.uAO.value = await new THREE.TextureLoader().loadAsync(DV("data/" + (S.ao || "a
 setLoading("Loading the aerial photos");
 const TL = S.tiles;
 const TW = (E.xmax - E.xmin) / TL.cols, TH = (E.ymax - E.ymin) / TL.rows;
-const baseTex = await new THREE.TextureLoader().loadAsync(DV("data/" + TL.base));
+const baseFile = await take(DV("data/" + TL.base)), baseTex = await fileTex(baseFile);
 baseTex.colorSpace = THREE.SRGBColorSpace;
 baseTex.anisotropy = MAX_ANISO;
 const bmLoader = new THREE.ImageBitmapLoader();
 bmLoader.setOptions({ imageOrientation: "flipY" });
-function loadBitmapTex(url) {
-  return new Promise((res, rej) => bmLoader.load(url, (bmp) => {
-    const t = new THREE.Texture(bmp);
-    t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; t.needsUpdate = true;
-    res(t);
-  }, undefined, rej));
+async function loadBitmapTex(url) {
+  const t = new THREE.Texture(await createImageBitmap(await take(url), { imageOrientation: "flipY", colorSpaceConversion: "none" })); // as bmLoader does
+  t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; t.needsUpdate = true;
+  return t;
 }
 
 function heightNormal(f, x, y, e = 2) {
@@ -511,7 +550,7 @@ const inGarden = (x, y) => GARDENS.some((r) => inRing(x, y, r));
 setLoading("Growing the trees");
 const TR = S.trees;
 const treeBytes = await (async () => {
-  const blob = await fetch(DV("data/" + TR.file)).then((r) => r.blob());
+  const blob = await take(DV("data/" + TR.file));
   const bmp = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const c = document.createElement("canvas");
   c.width = TR.width; c.height = TR.rows;
@@ -1084,8 +1123,8 @@ const ctxCanopyAt = sampler(Float32Array.from(ctxH.blue, (v) => v / 4), C.cols, 
 const CT = { idx: null, buf: null };
 try {
   const [j, b] = await Promise.all([
-    fetch(DV("data/city_trees.json")).then((r) => (r.ok ? r.json() : null)),
-    fetch(DV("data/city_trees.bin")).then((r) => (r.ok ? r.arrayBuffer() : null)),
+    takeJSON(DV("data/city_trees.json")),
+    take(DV("data/city_trees.bin")).then((f) => f.arrayBuffer()),
   ]);
   if (j && b) { CT.idx = j; CT.buf = new Uint8Array(b); }
 } catch { /* no city trees: the canopy guesses stay */ }
@@ -1473,7 +1512,7 @@ setLoading("Planting the beds");
 const CROP = { ready: false, group: null, fade: { value: new THREE.Vector2(0, 0) }, p: 0, spot: null };
 const cropBytes = S.crops ? await (async () => {
   const CR = S.crops;
-  const blob = await fetch(DV("data/" + CR.file), { cache: "no-cache" }).then((r) => r.blob());
+  const blob = await take(DV("data/" + CR.file));
   const bmp = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const [c, g] = makeCanvas(CR.width, CR.rows);
   g.drawImage(bmp, 0, 0);
@@ -1983,12 +2022,11 @@ setLoading("Adding the coast");
   // the 16 km ring in 2 x 2 pieces, each with its own County 2025 photo (~2 m per pixel)
   const n = C.tgrid || 1, cw = (C.xmax - C.xmin) / n, chh = (C.ymax - C.ymin) / n, seg = PHONE ? 110 : 220;
   const inset = 60;
-  // phones take 2048 px copies of the ring photos (a quarter of the memory); the quadtree's sharper tiles take over sooner
+  // the map opens on 2048 px copies of the ring photos (a quarter of the download and the memory). Phones keep them, and the
+  // quadtree's sharper tiles take over sooner there; laptops get the full photos a few seconds later (sharpen, below)
   const ringURL = (k, tpl) => DV("data/" + tpl.replace("{r}", Math.floor(k / n)).replace("{c}", k % n));
   const ctxMaps = await Promise.all([...Array(n * n)].map((_, k) => C.tiles
-    ? (PHONE
-        ? loadBitmapTex(ringURL(k, C.tiles.replace(".webp", "_2k.webp"))).catch(() => loadBitmapTex(ringURL(k, C.tiles)))
-        : loadBitmapTex(ringURL(k, C.tiles))).catch(() => null)
+    ? loadBitmapTex(ringURL(k, C.tiles.replace(".webp", "_2k.webp"))).catch(() => loadBitmapTex(ringURL(k, C.tiles))).catch(() => null)
     : Promise.resolve(null)));
   if (ctxMaps.some((m) => !m)) {
     ctxTex = await new THREE.TextureLoader().loadAsync(DV("data/" + C.image));
@@ -2004,7 +2042,7 @@ setLoading("Adding the coast");
     map.offset.set(i / n, 1 - (j + 1) / n);
     ctxMaps[j * n + i] = map;
   }
-  QT.l1Texel = Math.max(...ctxMaps.map((m) => (C.xmax - C.xmin) / n / (m.image.width * m.repeat.x))); // metres per ring-photo pixel
+  if (PHONE || ctxTex) QT.l1Texel = Math.max(...ctxMaps.map((m) => (C.xmax - C.xmin) / n / (m.image.width * m.repeat.x))); // metres per ring-photo pixel (laptops: the full photos' from the start, so the ground picks the same tiles before and after)
   QT.l1 = ctxMaps; QT.n1 = n; QT.inset = inset;
   // FARPIX reads these bitmaps: keep it ABOVE the close below. Row 0 is the SOUTH edge (decoded with flipY)
   FARPIX.pix = ctxMaps.map((m) => {
@@ -2013,7 +2051,19 @@ setLoading("Adding the coast");
     try { const [, g] = makeCanvas(FARPIX.n, FARPIX.n); g.imageSmoothingQuality = "high"; g.drawImage(img, 0, 0, FARPIX.n, FARPIX.n); return g.getImageData(0, 0, FARPIX.n, FARPIX.n).data; } catch { return null; }
   });
   for (const t of ctxMaps) { renderer.initTexture(t); t.image?.close?.(); } // on the GPU; free the decoded copies
-  QT.idx = await fetch("data/city/index.json?v=" + BUILD).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!PHONE && C.tiles && !ctxTex) AHEAD.all.then(async function sharpen() { // the full ring photos (18 MB), once everything the map opens on is in
+    const coming = ctxMaps.map((_, k) => loadBitmapTex(ringURL(k, C.tiles)).catch(() => null));
+    for (const k of ctxMaps.keys()) { // one at a time (each takes about 0.1 s), never in the middle of a flight or a drag
+      const full = await coming[k];
+      if (!full) continue; // the small copy stays
+      while (state.anim || state.routeAnim || document.querySelector(":active")) await new Promise((r) => setTimeout(r, 200));
+      const t = ctxMaps[k], img = full.image;
+      t.dispose(); t.image = img; t.needsUpdate = true; renderer.initTexture(t); img.close?.();
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    dbg("ring photos sharp");
+  });
+  QT.idx = await takeJSON(DV("data/city/index.json")).catch(() => null);
   if (QT.idx) for (const [L, list] of Object.entries(QT.idx.levels)) QT.has[L] = new Set(list);
   for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) QT.roots.push(qtNode(1, c, r));
   scene.add(QT.group);
@@ -2070,10 +2120,10 @@ setLoading("Adding the coast");
   scene.add(new THREE.Mesh(og, landShader(lam({ map: outerTex }), "land", 0, 1, { photo: 1 })));
 
   // the ocean: one surface at sea level everywhere; the land covers it
-  const shoreTex = await new THREE.TextureLoader().loadAsync(DV("data/" + C.shore)).catch(() => null);
+  const shoreTex = await takeTex(DV("data/" + C.shore)).catch(() => null);
   // the real sea floor (NOAA NCEI topobathy, depth below mean sea level, 8 m): shallows show sand and turn green,
   // waves break where it is actually shallow (beaches, the reef off Lighthouse Point), deep water stays slate blue
-  const depthTex = C.depth ? await new THREE.TextureLoader().loadAsync(DV("data/" + C.depth.file)).catch(() => null) : null;
+  const depthTex = C.depth ? await takeTex(DV("data/" + C.depth.file)).catch(() => null) : null;
   if (depthTex) { depthTex.colorSpace = THREE.NoColorSpace; depthTex.generateMipmaps = false; depthTex.minFilter = depthTex.magFilter = THREE.LinearFilter; }
   // wind chop baked once: 48 wave trains from the NW (toward SE +-60 deg), 3-64 cycles per tile. RG = slope, BA = slope^2,
   // so a texel far off averages to the variance that becomes roughness: a soft glitter path, no blocks, no grain.
@@ -2323,7 +2373,7 @@ setLoading("Adding the coast");
 
 // ---------------------------------------------------------------- buildings: photo roofs, shaded walls
 setLoading("Placing buildings");
-const roofPages = await Promise.all((S.roofAtlas || []).map((f) => new THREE.TextureLoader().loadAsync(DV("data/" + f)).then((t) => {
+const roofPages = await Promise.all((S.roofAtlas || []).map((f) => takeTex(DV("data/" + f)).then((t) => {
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return t;
 })));
 // parapets: a low wall round a flat roof, set 0.3 m in from the edge (neighbours' parapets never share a plane)
@@ -2797,7 +2847,7 @@ const ON_BRIDGE = new Set();
 const GRASS = { cells: new Map(), size: 40, pix: null, pw: 0, ph: 0, road: null, mat: null, geo: null, building: false };
 (async () => {
   try {
-    const bmp = await createImageBitmap(await (await fetch(DV("data/" + S.tiles.base))).blob(), { resizeWidth: 1050, resizeHeight: 1300 });
+    const bmp = await createImageBitmap(baseFile, { resizeWidth: 1050, resizeHeight: 1300 });
     const [c, g] = makeCanvas(1050, 1300); g.drawImage(bmp, 0, 0); bmp.close?.();
     GRASS.pix = g.getImageData(0, 0, 1050, 1300).data; GRASS.pw = 1050; GRASS.ph = 1300;
   } catch { GRASS.pix = null; } // grass is a close-up extra; without the photo sample it simply doesn't grow
@@ -3331,7 +3381,7 @@ const LANDMARKS = [
 const HOUSE_TONES = [0xe9e4d8, 0xd9cdb6, 0xc8b89a, 0xe6dcc2, 0xb9b3a6, 0xcfd3cc, 0xa9b0a3, 0xd8c7a8, 0xbfc4c8, 0xeae6df];
 async function loadCity() {
   if (PHONE) return;
-  const CJ = await fetch("data/city.json?v=" + BUILD).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const CJ = await takeJSON(DV("data/city.json")).catch(() => null);
   if (!CJ || !CJ.b || !CJ.b.length) return;
   const X = CJ.x || [];
   const loTex = await Promise.all((CJ.lo || []).map((f) => loadBitmapTex(DV("data/" + f)).catch(() => null)));
@@ -4007,7 +4057,6 @@ closerBtn.addEventListener("click", () => {
   flyTo({ target: toWorld(x, y, 0.4), dist: 22, pitch: 21, heading: STOPS[state.i].view.heading }, 3600);
 });
 
-function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 const fill = (s) => s.replace(/\{(\w+)\}/g, (_, k) => TOKENS[k] ?? _);
 
 function mediaHTML(media) {
@@ -4157,33 +4206,19 @@ const syncCardUI = () => document.body.classList.toggle("cardui", CARD_MODE());
 syncCardUI();
 addEventListener("resize", syncCardUI);
 const sections = [], carousels = [];
+// index.html carries the same words for the loading screen (tools/words.mjs); the live panel takes over here. Someone may have
+// scrolled on while the map loaded, so the line they were at goes back to where it was
+const LINES = "h1, h2, p, li", lineY = (el) => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+const atLine = (() => {
+  const el = scroller.scrollTop > 0 && [...stopsEl.querySelectorAll(LINES)].find((e) => lineY(e) >= 0);
+  return el ? { k: +el.closest(".stop").dataset.k, text: el.textContent, y: lineY(el) } : null;
+})();
+stopsEl.replaceChildren();
 STOPS.forEach((s, k) => {
   const sec = document.createElement("section");
   sec.className = "stop" + (s.intro ? " is-intro" : "");
   sec.dataset.k = k;
-  const head = s.intro ? `<h1>${esc(s.title)}</h1>` : `<h2>${esc(s.title)}</h2>`;
-  const eyebrow = s.intro ? s.eyebrow : `Stop ${k} of ${STOPS.length - 1} · ${s.place}`;
-  let html = `<p class="eyebrow">${esc(eyebrow)}</p>${head}`;
-  if (s.media) html += mediaHTML(s.media);
-  if (s.captions) html += lensHTML(s.captions);
-  if (s.placeholder) html += `<div class="placeholder"><div>${esc(s.placeholder)}<small>Coming in the final version</small></div></div>`;
-  // a string is a line of text; a list is bullet points
-  if (PRESENT && s.notes) html += `<div class="body notes">${s.notes.map((q) => `<p>${esc(fill(q))}</p>`).join("")}</div>`;
-  else html += `<div class="body">${s.body.map((p) => (Array.isArray(p) ? `<ul class="pts">${p.map((q) => `<li>${esc(fill(q))}</li>`).join("")}</ul>` : `<p>${esc(fill(p))}</p>`)).join("")}</div>`;
-  if (s.readings) html += `<ul class="readings">${s.readings.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
-  if (s.note) html += `<p class="stop-note">${esc(s.note)}</p>`;
-  if (s.intro && !PRESENT) {
-    html += `<div class="cta-row"><button class="begin" type="button" data-a="play">Play the walk <svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></svg></button>
-        <span class="or">or press Next to go at your own pace</span></div>
-      <ul class="key" aria-label="How to read the map">
-        <li><i class="k-frame"></i><span>The gold frame widens at every stop.</span></li>
-        <li><i class="k-beam"></i><span>Pillars of light mark the stops. The ring on the ground tightens as you arrive.</span></li>
-        <li><i class="k-print"></i><span>Glass panels are photos and video of the work, floating over where it happens. Click one to open it.</span></li>
-        <li><i class="k-route"></i><span>The gold lines are the produce's routes from the Farm and the Chadwick Garden to the Pop-Up; the pink lines go from both to the Cowell Coffee Shop.</span></li>
-      </ul>
-      <dl class="intro-meta"><div><dt>Places</dt><dd>${Object.keys(SITES).length}</dd></div><div><dt>Stops</dt><dd>${STOPS.length - 1}</dd></div><div><dt>By</dt><dd><a href="https://ianmalone.com/" target="_blank" rel="noopener">Ian Malone</a></dd></div></dl>`;
-  }
-  sec.innerHTML = html;
+  sec.innerHTML = stopHTML(s, k, { present: PRESENT, fill, media: s.media ? mediaHTML(s.media) : "", lens: s.captions ? lensHTML(s.captions) : "" });
   stopsEl.append(sec);
   sections.push(sec);
   carousels.push(s.media ? wireMedia(sec, s.media, k) : null);
@@ -4197,10 +4232,11 @@ stopsEl.addEventListener("click", (e) => {
   setLens(k, b.dataset.m, true);
 });
 
+// measured from the story column itself: offsetTop counts from a header higher up, which cut the headings off on phones
+const stopTop = (k) => (CARD_MODE() ? 0 : sections[k].getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
 function scrollToStop(k) {
   k = THREE.MathUtils.clamp(k, 0, STOPS.length - 1);
-  // measured from the story column itself: offsetTop counts from a header higher up, which cut the headings off on phones
-  const top = CARD_MODE() ? 0 : sections[k].getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  const top = stopTop(k);
   scroller.scrollTo({ top, behavior: REDUCED ? "auto" : "smooth" });
   // the observer will call go(); call it now too so the map never waits on the scroll
   go(k);
@@ -4251,7 +4287,7 @@ const progEl = $("#prog");
 function stepProgress(now) {
   // whole-walk progress: finished stops plus how far through this one's hold time we are
   const part = PLAY.on ? Math.min(1, (now - PLAY.t0) / dwell(state.i)) : 0;
-  progEl.style.transform = `scaleX(${((state.i + part) / (STOPS.length - 1)).toFixed(4)})`;
+  if (!document.body.classList.contains("is-loading")) progEl.style.transform = `scaleX(${((state.i + part) / (STOPS.length - 1)).toFixed(4)})`; // while loading it shows how much has arrived
 }
 function stepPlay(now) {
   stepProgress(now);
@@ -4303,6 +4339,7 @@ function updateNow(s, k) {
 const printTex = (src, isVideo, border = 16) => new Promise((res) => {
   const img = new Image();
   img.onload = () => {
+    URL.revokeObjectURL(img.src);
     const s = 768 / Math.max(img.width, img.height), w = Math.round(img.width * s), h = Math.round(img.height * s), b = border;
     const c = document.createElement("canvas");
     c.width = w + b * 2; c.height = h + b * 2;
@@ -4319,7 +4356,7 @@ const printTex = (src, isVideo, border = 16) => new Promise((res) => {
     res({ t, aspect: c.width / c.height });
   };
   img.onerror = () => res(null);
-  img.src = src;
+  take(src).then((b) => { img.src = URL.createObjectURL(b); }, () => res(null));
 });
 // my photos float above each stop as glass panels: full-bleed photo, rounded corners, a thin rim of light,
 // a scan line that draws them in, and a light tether down to the spot on the ground
@@ -4822,7 +4859,7 @@ if (PRESENT) {
 // OpenStreetMap, heights from the 2020 lidar surface (tools/rides.py). The lattice is a pattern, not a scan.
 async function buildRides() {
   if (PHONE) return;
-  const R = await fetch(DV("data/rides.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const R = await takeJSON(DV("data/rides.json")).catch(() => null);
   if (!R) return;
   // lattice: posts, ledgers and X-braces; one tile is 3 m along by 3.6 m up
   const [cv, g] = makeCanvas(256, 256);
@@ -4928,14 +4965,17 @@ async function warmUp() {
 
 // ---------------------------------------------------------------- start
 const startId = location.hash.slice(1);
-const startIdx = Math.max(0, STOPS.findIndex((s) => s.id === startId));
+const startIdx = atLine ? atLine.k : Math.max(0, STOPS.findIndex((s) => s.id === startId)); // where they were reading, or the stop in the address
 place(viewOf({ ...STOPS[0].view, dist: STOPS[0].view.dist * 1.25, pitch: 62 }));
 go(startIdx);
-if (startIdx > 0) requestAnimationFrame(() => (scroller.scrollTop = sections[startIdx].offsetTop - 8));
+if (atLine) {
+  const el = [...sections[startIdx].querySelectorAll(LINES)].find((e) => e.textContent === atLine.text);
+  if (el) scroller.scrollTop += lineY(el) - atLine.y;
+} else if (startIdx > 0) requestAnimationFrame(() => (scroller.scrollTop = stopTop(startIdx)));
 U.uFocus.value.set(goals.focus.x, goals.focus.y, goals.focus.z);
 U.uFrameRot.value = goals.rot;
 requestAnimationFrame((t) => { last = t; frame(t); });
 await warmUp();
-$("#loading").classList.add("done");
+$("#loading").classList.add("done"); document.body.classList.remove("is-loading");
 QUALITY.cal = { t0: 0, steps: 0 };
 window.__wtf = { DBG, PERF, state, camera, controls, go, STOPS, routeBase, routeDash, outlines, cur, U, tiles, LOD, renderer, scene, sun, sunDir, topAt, place, currentView, QT };
