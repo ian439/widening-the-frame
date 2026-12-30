@@ -90,7 +90,7 @@ export const STOPS = [
       "Dry farming goes the other way. It works with the water the land already has instead of bringing in more.",
     ],
     readings: ["Sachs (1992)"],
-    note: "Pin placed on the Farm; exact plot to confirm.",
+    note: "The pin is on the Farm. The exact plot is approximate.",
     media: [
       { type: "photo", src: "media/dryfarm_staked.jpg", thumb: "media/dryfarm_staked_t.jpg", caption: "Dry-farmed tomatoes, staked in rows.", w: 2000, h: 1333 },
       { type: "video", src: "media/dryfarm_close.mp4", poster: "media/dryfarm_close_poster.jpg", caption: "Checking dry-farmed tomatoes on the vine.", w: 1080, h: 1920 },

@@ -5,7 +5,7 @@ import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=32t";
+import { STOPS, SITES, LAYERS, REFERENCES } from "./story.js?v=33t";
 
 // The ground is drawn 1.5x taller than life so the hills read from the air (?ex=1 for true scale); buildings and
 // trees keep their real heights. Sun placed to match the shadows in the county's 2025 flight.
@@ -4033,7 +4033,7 @@ function mediaHTML(media) {
 function wireMedia(root, media, stopIndex) {
   const track = root.querySelector(".track");
   if (!track) return null;
-  const cap = root.querySelector(".m-cap"), count = root.querySelector(".count");
+  const cap = root.querySelector(".m-cap"), count = root.querySelector(".count"), soundBtn = root.querySelector('[data-a="sound"]');
   const items = [...track.children];
   let active = 0, sound = false, on = false, touched = false, since = performance.now();
   const sizeItems = () => {
@@ -4054,6 +4054,7 @@ function wireMedia(root, media, stopIndex) {
     track.style.height = items[k].style.height;
     cap.textContent = media[k].caption;
     if (count) count.textContent = `${k + 1} / ${media.length}`;
+    if (soundBtn) soundBtn.hidden = media[k].type !== "video"; // photos have no sound to turn on
     syncVideos();
     highlightPrint(stopIndex, k);
   };
@@ -4178,7 +4179,7 @@ STOPS.forEach((s, k) => {
         <li><i class="k-frame"></i><span>The gold frame widens at every stop.</span></li>
         <li><i class="k-beam"></i><span>Pillars of light mark the stops. The ring on the ground tightens as you arrive.</span></li>
         <li><i class="k-print"></i><span>Glass panels are photos and video of the work, floating over where it happens. Click one to open it.</span></li>
-        <li><i class="k-route"></i><span>The gold line is the produce's route to the Pop-Up; the gold lines are the produce's routes from the Farm and the Chadwick Garden to the Pop-Up; the pink lines go from both to the Cowell Coffee Shop.</span></li>
+        <li><i class="k-route"></i><span>The gold lines are the produce's routes from the Farm and the Chadwick Garden to the Pop-Up; the pink lines go from both to the Cowell Coffee Shop.</span></li>
       </ul>
       <dl class="intro-meta"><div><dt>Places</dt><dd>${Object.keys(SITES).length}</dd></div><div><dt>Stops</dt><dd>${STOPS.length - 1}</dd></div><div><dt>By</dt><dd><a href="https://ianmalone.com/" target="_blank" rel="noopener">Ian Malone</a></dd></div></dl>`;
   }
@@ -4198,7 +4199,8 @@ stopsEl.addEventListener("click", (e) => {
 
 function scrollToStop(k) {
   k = THREE.MathUtils.clamp(k, 0, STOPS.length - 1);
-  const top = sections[k].offsetTop - 8;
+  // measured from the story column itself: offsetTop counts from a header higher up, which cut the headings off on phones
+  const top = CARD_MODE() ? 0 : sections[k].getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
   scroller.scrollTo({ top, behavior: REDUCED ? "auto" : "smooth" });
   // the observer will call go(); call it now too so the map never waits on the scroll
   go(k);
@@ -4510,15 +4512,15 @@ function go(k) {
 // ---------------------------------------------------------------- about
 $("#aboutBtn").addEventListener("click", () => {
   $("#aboutBody").innerHTML = `
-    <p>A 3D walk through three places at UC Santa Cruz, the UCSC Farm, the Alan Chadwick Garden and the Produce Pop-Up, and the city around them: a record of how my readings changed the way I frame the Farm in my own photos and video.</p>
+    <p>A 3D walk through four places at UC Santa Cruz, the UCSC Farm, the Alan Chadwick Garden, the Produce Pop-Up and the Cowell Coffee Shop, and the city around them: a record of how my readings changed the way I frame the Farm in my own photos and video.</p>
     <h3>How to use it</h3>
     <ul><li>Scroll the story, or press Play the walk, and the map flies from place to place. Next and the dots work too.</li>
-    <li>Glass panels in the map are my photos and video, floating over where I took them. Click one to open it.</li>
-    <li>On the Farm stops, Into the rows flies down to the beds. Each plant stands where its green shows in the 2025 aerial photo. Which crop grows in which row is my assumption, read from colour and form and from what the Farm is known to grow (kale, carrots, dry-farmed tomatoes, lettuce, squash, strawberries, cut flowers, cabbage, cover crop), not the Farm's planting plan.</li>
+    <li>Glass panels in the map are photos and video, floating over the places they show. Most are mine, and the rest are credited in their captions. Click one to open it.</li>
+    <li>On the Farm stops, Into the rows flies down to the beds. Each plant stands where its green shows in the 2025 aerial photo. Which crop grows in which row is my assumption, read from color and form and from what the Farm is known to grow (kale, carrots, dry-farmed tomatoes, lettuce, squash, strawberries, cut flowers, cabbage, cover crop), not the Farm's planting plan.</li>
     <li>Drag to look around, scroll or pinch to zoom, right-drag or two-finger drag to move.</li>
     <li>Turn layers on and off at the top right of the map. The Return button brings back the stop's view.</li></ul>
     <h3>Map data</h3>
-    <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few metres.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 12 cm per pixel in central Santa Cruz), streamed in as you fly closer. Every building's roof is its own photo from that flight. Building heights and many roof shapes are measured from USGS 3DEP lidar (Santa Cruz County, 2020); where the lidar can't see a roof, the shape is read from the light on it in the photo, an estimate. Wall colours and windows are illustrative.</li><li>The wharf, harbour jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors). The lighthouse at Lighthouse Point and the Boardwalk's beach arcade are simple hand models, not scans.</li><li>The Giant Dipper and the Double Shot tower: track lines from OpenStreetMap (© OpenStreetMap contributors), heights from the USGS 2020 lidar surface. The timber lattice is a pattern, not a scan.</li></ul>
+    <ul>${S.credits.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Each 3D tree stands where a crown shows in the 2025 photo, at the height the canopy map gives it. Its shape is a model, not a scan of that tree.</li><li>Grass and leaves are shown in their green season. The 2025 aerial photo was flown in dry summer, when the meadows are gold.</li><li>The ground is drawn 1.5 times taller than life so the hills read from the air. Buildings and trees keep their real heights. Tree heights come from a satellite and lidar model, so single trees can be off by a few meters.</li><li>Santa Cruz around campus: County of Santa Cruz 2025 aerial photos (down to about 12 cm per pixel in central Santa Cruz), streamed in as you fly closer. Every building's roof is its own photo from that flight. Building heights and many roof shapes are measured from USGS 3DEP lidar (Santa Cruz County, 2020); where the lidar can't see a roof, the shape is read from the light on it in the photo, an estimate. Wall colors and windows are illustrative.</li><li>The wharf, harbor jetties, bridges and the Farm's fences: OpenStreetMap (© OpenStreetMap contributors). The lighthouse at Lighthouse Point and the Boardwalk's beach arcade are simple hand models, not scans.</li><li>The Giant Dipper and the Double Shot tower: track lines from OpenStreetMap (© OpenStreetMap contributors), heights from the USGS 2020 lidar surface. The timber lattice is a pattern, not a scan.</li></ul>
     <h3>References</h3>
     <ul class="refs">${REFERENCES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   overlayOpener = $("#aboutBtn");

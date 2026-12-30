@@ -91,9 +91,10 @@ svg { display: block; }
 .m-item { flex: 0 0 100%; scroll-snap-align: center; display: grid; place-items: center; background: #0d0b08; border-radius: 8px; overflow: hidden; margin: 0; height: 320px; }
 .m-item img, .m-item video { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
 .m-item img { cursor: zoom-in; }
-.m-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
-.m-cap { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--ink-3); }
-.m-ctrl { display: flex; align-items: center; gap: 4px; flex: none; }
+/* the caption needs 240 px beside the buttons; with less, it takes a full line under them, so the buttons stay put */
+.m-bar { display: flex; flex-wrap: wrap-reverse; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 28px; }
+.m-cap { flex: 1 1 240px; margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--ink-3); }
+.m-ctrl { display: flex; align-items: center; gap: 4px; flex: 1 0 auto; }
 .m-ctrl button { height: 28px; min-width: 28px; padding: 0 8px; display: grid; place-items: center; border-radius: 6px; color: var(--ink-2); font: 500 12px/1 var(--sans); border: 1px solid var(--line); }
 .m-ctrl button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 @media (hover: hover) { .m-ctrl button:hover { color: var(--ink); border-color: var(--line-2); } }
@@ -109,7 +110,8 @@ svg { display: block; }
 .nav-btn:disabled { opacity: .3; cursor: default; }
 @media (hover: hover) { .nav-btn:not(:disabled):hover { border-color: var(--ink-2); } .nav-btn.next:not(:disabled):hover { background: #fff; } }
 .dots { display: flex; justify-content: center; gap: 0; min-width: 0; margin: 0; padding: 0; list-style: none; }
-.dots button { width: 20px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%; }
+.dots li { flex: 0 1 20px; min-width: 0; } /* they shrink to the room there is, so none runs under a button */
+.dots button { width: 100%; height: 24px; display: grid; place-items: center; border-radius: 50%; }
 .dots button::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); opacity: .5; transition: all .25s; }
 .dots button[aria-current="step"]::before { width: 9px; height: 9px; background: var(--harvest); opacity: 1; }
 .dots button.seen::before { opacity: .95; background: var(--ink-2); }
@@ -193,7 +195,7 @@ svg { display: block; }
   .story-nav { padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); gap: 6px; }
   .nav-btn.next { padding: 0 12px 0 16px; }
   .dots { gap: 0; }
-  .dots button { width: 14px; }
+  .dots li { flex-basis: 14px; }
   .dots { overflow: hidden; }
   .layers { width: auto; top: 10px; right: 10px; padding: 3px; }
   .layers .lt { margin: 0; }
@@ -296,7 +298,7 @@ button, a, .stage { touch-action: manipulation; }
 .present .m-item img { width: 100%; height: 100%; object-fit: contain; }
 /* every photo and reel shows whole; one click opens it full size */
 .m-item img, .m-item video { cursor: zoom-in; }
-.m-ctrl button[data-a="expand"] { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+.m-ctrl button[data-a="expand"] { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ink); }
 .m-ctrl button[data-a="expand"] svg { width: 14px; height: 14px; }
 .lb-img video { max-width: 100%; max-height: calc(100dvh - 100px); width: auto; height: auto; border-radius: 4px; background: #000; }
 .present .m-cap { font-size: 14px; }
